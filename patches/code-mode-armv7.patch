@@ -1,0 +1,46 @@
+diff --git a/codex-rs/Cargo.lock b/codex-rs/Cargo.lock
+index f4b9bdc..1b3e876 100644
+--- a/codex-rs/Cargo.lock
++++ b/codex-rs/Cargo.lock
+@@ -17243,8 +17243,6 @@ dependencies = [
+ [[package]]
+ name = "v8"
+ version = "152.2.0"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "a10fe1a92da5c32c7c7f838ce36c0ccfcfd5edf0865b58bdde820aa64cea9888"
+ dependencies = [
+  "bindgen",
+  "bitflags 2.13.1",
+diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
+index 332875f..e243d8a 100644
+--- a/codex-rs/Cargo.toml
++++ b/codex-rs/Cargo.toml
+@@ -716,6 +716,7 @@ sqlx-sqlite = { git = "https://github.com/transact-rs/sqlx", rev = "10462fa4414c
+ tokio-tungstenite = { git = "https://github.com/openai-oss-forks/tokio-tungstenite", rev = "7a920470d62138955446b64220c7609e46ad770e" }
+ tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
+ # Experiment: omitted unused rusty_v8 git override on armv7
++v8 = { path = "../v8-armv7" }
+ 
+ # Uncomment to debug local changes.
+ # rmcp = { path = "../../rust-sdk/crates/rmcp" }
+diff --git a/codex-rs/code-mode-runtime/Cargo.toml b/codex-rs/code-mode-runtime/Cargo.toml
+index f1fed30..c4cf1c1 100644
+--- a/codex-rs/code-mode-runtime/Cargo.toml
++++ b/codex-rs/code-mode-runtime/Cargo.toml
+@@ -29,8 +29,15 @@ serde_with = { workspace = true, features = ["macros"] }
+ tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+ tokio-util = { workspace = true, features = ["codec", "compat", "rt"] }
+ tracing = { workspace = true }
+-v8 = { workspace = true, features = ["v8_enable_sandbox"] }
+ 
+ [dev-dependencies]
+ pretty_assertions = { workspace = true }
+ tokio = { workspace = true, features = ["test-util"] }
++
++# 32-bit ARM has no pointer compression, so no V8 sandbox there. Code cells still run;
++# plugin UI isolates refuse to start without it (ui/mod.rs).
++[target.'cfg(not(all(target_os = "android", target_arch = "arm")))'.dependencies]
++v8 = { workspace = true, features = ["v8_enable_sandbox"] }
++
++[target.'cfg(all(target_os = "android", target_arch = "arm"))'.dependencies]
++v8 = { workspace = true }

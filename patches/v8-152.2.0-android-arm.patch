@@ -1,0 +1,46 @@
+--- a/build.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/build.rs	2026-11-28 18:53:33.464043764 +0000
+@@ -587,6 +587,8 @@
+       "x64"
+     } else if target_arch == "aarch64" {
+       "arm64"
++    } else if target_arch == "arm" {
++      "arm"
+     } else {
+       "unknown"
+     };
+--- a/src/binding.cc	2006-07-24 01:21:28.000000000 +0000
++++ b/src/binding.cc	2026-11-28 20:49:20.948849694 +0000
+@@ -4717,7 +4717,9 @@
+   heap->CollectGarbageForTesting(stack_state);
+ }
+ 
++#if UINTPTR_MAX > 0xFFFFFFFFu
+ class alignas(16) RustObjButAlign16 : public RustObj {};
++#endif
+ 
+ RustObj* cppgc__make_garbage_collectable(v8::CppHeap* heap, size_t size,
+                                          size_t alignment) {
+@@ -4725,10 +4727,12 @@
+     return cppgc::MakeGarbageCollected<RustObj>(heap->GetAllocationHandle(),
+                                                 cppgc::AdditionalBytes(size));
+   }
++#if UINTPTR_MAX > 0xFFFFFFFFu
+   if (alignment <= 16) {
+     return cppgc::MakeGarbageCollected<RustObjButAlign16>(
+         heap->GetAllocationHandle(), cppgc::AdditionalBytes(size));
+   }
++#endif
+   return nullptr;
+ }
+ 
+--- a/src/isolate.rs	2006-07-24 01:21:28.000000000 +0000
++++ b/src/isolate.rs	2026-11-28 21:23:17.264942783 +0000
+@@ -3177,6 +3177,7 @@
+   assert!(
+     align_of::<TypeId>() == align_of::<u64>()
+       || align_of::<TypeId>() == align_of::<u128>()
++      || align_of::<TypeId>() == align_of::<usize>()
+   );
+ };
+ 
