@@ -1,3 +1,4 @@
 *.apk
 bootstrap-*.zip
 code-mode/out/
+payload/

@@ -17,15 +17,39 @@ BOOTSTRAP=/home/builder/termux-packages/bootstrap-$ARCH.zip
 export ANDROID_HOME=$(echo /home/builder/lib/android-sdk-*)
 export ANDROID_SDK_ROOT=$ANDROID_HOME
 
+TERMUX_APP_REF=${TERMUX_APP_REF:-8629e632fcb95da272221be327db653fb24befe9}
+
 cd /home/builder
-[ -d termux-app/.git ] || git clone -q --depth 1 https://github.com/termux/termux-app
+if [ ! -d termux-app/.git ]; then
+    git init -q termux-app
+    git -C termux-app remote add origin https://github.com/termux/termux-app
+fi
 cd termux-app
+if [ "$(git rev-parse -q --verify HEAD 2>/dev/null)" != "$TERMUX_APP_REF" ]; then
+    git fetch -q --depth 1 origin "$TERMUX_APP_REF"
+    git checkout -q --force FETCH_HEAD
+fi
 git log -1 --format='termux-app %H %cs'
 # Reapply the edits from a clean tree each run (ignored build output is kept).
 git reset -q --hard
 git clean -qfd
 
 mods="app terminal-emulator terminal-view termux-shared"
+
+# Our own version on top of upstream 0.118.0, so an upgrade shows in app info and versionCode
+# keeps rising. LAB_VERSION is major.minor, e.g. 0.3 -> 0.118.0+lab.0.3, code 118003.
+LAB_VERSION=${LAB_VERSION:-0.3}
+lab_code=$((118000 + ${LAB_VERSION%%.*} * 100 + ${LAB_VERSION#*.}))
+sed -i -E "s/versionCode 118$/versionCode $lab_code/; s/versionName \"0.118.0\"/versionName \"0.118.0+lab.$LAB_VERSION\"/" app/build.gradle
+grep -q "versionCode $lab_code" app/build.gradle
+
+# The chat front end, written against com.termux names and renamed with the rest below,
+# with its own launcher entry. run-app.sh copies frontend/ and payload/ in.
+FRONT=/home/builder/cdxlab-frontend
+PAYLOAD=/home/builder/cdxlab-payload
+cp -r "$FRONT/java/." app/src/main/java/
+python3 "$FRONT/patch-manifest.py" app/src/main/AndroidManifest.xml
+grep -q 'android:label="Lab Terminal"' app/src/main/AndroidManifest.xml
 
 # com.termux:termux-am-library and its com.termux.am classes are a third-party
 # dependency; renaming them would break the build.
@@ -61,6 +85,21 @@ if grep -rInP 'com\.termux(?!:termux-am-library|\.am\b|\.termuxam)|"com/termux/|
     echo "old package name left behind" >&2
     exit 1
 fi
+
+# Codex and the files it needs in the prefix, installed by CodexOverlay on first launch and
+# after each update. Added after the rename check: retarget.py names com.termux on purpose.
+case $ARCH in aarch64) CARCH=aarch64 ;; arm) CARCH=armv7 ;; esac
+A=app/src/main/assets/cdxlab
+rm -rf "$A"
+mkdir -p "$A/prefix/bin"
+cp "$PAYLOAD/codex-$CARCH" "$A/prefix/bin/codex"
+cp "$PAYLOAD/codex-code-mode-host-$CARCH" "$A/prefix/bin/codex-code-mode-host"
+cp -r "$FRONT/prefix/." "$A/prefix/"
+(cd "$A/prefix" && find . -type f | sed 's|^\./||' | sort | while read -r f; do
+    case $f in bin/*|libexec/*) mode=755 ;; *) mode=644 ;; esac
+    echo "$mode $(stat -c %s "$f") $f"
+done) > "$A/overlay.txt"
+cat "$A/overlay.txt"
 
 # The native build does not notice a changed .incbin file and would keep an old bootstrap.
 rm -rf app/build app/.cxx

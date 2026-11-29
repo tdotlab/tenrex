@@ -8,20 +8,17 @@ something, add it under "Next build". Listing it here changes no build: `bootstr
 
 T's picture (2026-11-28): one app that is both the terminal and a graphical front end for
 Codex, not just a renamed Termux with Codex preinstalled. T is also interested in the Android
-development itself. Nothing of the front end is designed or built. Codex's `app-server`
-JSON-RPC protocol is the obvious thing for a UI to talk to; [Mobile
-Codex](https://github.com/nokryong/mobile-codex) (GPL-3.0, arm64 only) already does that on
-Android, with command output views but no full terminal emulator (its README, 2026-11-28).
+development itself. Built 2026-11-28 as the 0.3 APKs: a native chat over `codex app-server`
+beside the full terminal (README, The app). Not yet run on a phone.
 
 ## Next build
 
 | Item | arm64 | 32-bit ARM | Notes |
 | --- | --- | --- | --- |
-| Codex, with `codex-code-mode-host` | Termux's package | our build | Go-ahead from T, 2026-11-28. Not started; see Route below. |
 | OpenSSH (`openssh`) | yes | yes | Not in either APK. Main Termux already uses port 8022, so ours needs another default. |
 | QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
 
-## Route: repackage instead of compile (proposed, untested)
+## Route: repackage instead of compile (used for Codex in 0.3)
 
 `com.cdxlab` is the same length as `com.termux`, so rewriting the path inside an official
 Termux `.deb` should leave every offset intact. Checked on 2026-11-28 against Termux's
@@ -32,16 +29,18 @@ aarch64 index:
   installs `codex-code-mode-host` too.
 - OpenSSH needs 7 more packages, 2.3 MB.
 - Our four unreleased 32-bit patches are not in Termux's build.
-- Termux publishes no `codex` for `arm`. Our own 32-bit build is made for `com.termux` and
-  could be rewritten the same way (untested).
+- Termux publishes no `codex` for `arm`. Our own 32-bit build is rewritten the same way.
+- Done in 0.3 for Codex and both code-mode hosts (`payload/`), and for anything later
+  installed with `pkg` through the apt hook (README, The app). Not yet run on a phone.
 
 Compiling Codex from source here is still short of room: Docker's disk lives on `C:`, which
-had about 25 GB free after the 2026-11-28 cleanup. The space freed inside Docker reaches
+has about 24 GB free (late 2026-11-28). The space freed inside Docker reaches
 `C:` only after its disk file is compacted (not done).
 
 ## In the current APKs
 
-Added by us: openssl, ca-certificates, git, ripgrep, proot-distro.
+Added by us: openssl, ca-certificates, git, ripgrep, proot-distro. In 0.3, outside the
+bootstrap: `codex`, `codex-code-mode-host` and the apt retarget hook.
 
 Termux's own base set: apt, bash, libbz2, command-not-found, proot, coreutils, dash, diffutils, findutils, gawk, grep, gzip, less, procps, psmisc, sed, tar, termux-core, termux-exec, termux-keyring, termux-tools, util-linux, ed, debianutils, dos2unix, inetutils, lsof, nano, net-tools, patch, unzip.
 

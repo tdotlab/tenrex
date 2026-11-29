@@ -1,0 +1,127 @@
+package com.termux.app.codex;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+/** Colours and small view factories. Dark, quiet, monochrome: the content is the colour. */
+final class Ui {
+    static final int BG = 0xFF0F0F0F;
+    static final int SURFACE = 0xFF181818;
+    static final int SURFACE2 = 0xFF242424;
+    static final int BORDER = 0xFF2C2C2C;
+    static final int TEXT = 0xFFECECEC;
+    static final int MUTED = 0xFF9A9A9A;
+    static final int FAINT = 0xFF626262;
+    static final int ACCENT = 0xFFFFFFFF;
+    static final int GREEN = 0xFF4CC38A;
+    static final int RED = 0xFFF0645A;
+    static final int AMBER = 0xFFE5B454;
+    static final int CODE_BG = 0xFF151515;
+    static final int RIPPLE = 0x33FFFFFF;
+
+    static final Typeface MONO = Typeface.MONOSPACE;
+
+    static int dp(Context c, float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
+    }
+
+    static GradientDrawable round(Context c, int fill, float radiusDp, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(fill);
+        d.setCornerRadius(dp(c, radiusDp));
+        if (strokeColor != 0) d.setStroke(dp(c, 1), strokeColor);
+        return d;
+    }
+
+    static RippleDrawable ripple(Context c, int fill, float radiusDp, int strokeColor) {
+        GradientDrawable shape = round(c, fill, radiusDp, strokeColor);
+        GradientDrawable mask = round(c, 0xFFFFFFFF, radiusDp, 0);
+        return new RippleDrawable(ColorStateList.valueOf(RIPPLE), shape, mask);
+    }
+
+    static TextView text(Context c, float sp, int color) {
+        TextView t = new TextView(c);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        t.setTextColor(color);
+        t.setIncludeFontPadding(false);
+        t.setLineSpacing(0, 1.18f);
+        return t;
+    }
+
+    static TextView mono(Context c, float sp, int color) {
+        TextView t = text(c, sp, color);
+        t.setTypeface(MONO);
+        t.setLineSpacing(0, 1.1f);
+        return t;
+    }
+
+    /** A pill-shaped tappable label. */
+    static TextView chip(Context c, String label) {
+        TextView t = text(c, 13, MUTED);
+        t.setText(label);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        t.setPadding(dp(c, 11), dp(c, 6), dp(c, 11), dp(c, 6));
+        t.setBackground(ripple(c, SURFACE, 14, BORDER));
+        return t;
+    }
+
+    static TextView button(Context c, String label, boolean primary) {
+        TextView t = text(c, 14, primary ? 0xFF000000 : TEXT);
+        t.setText(label);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(dp(c, 14), dp(c, 9), dp(c, 14), dp(c, 9));
+        t.setBackground(ripple(c, primary ? ACCENT : SURFACE2, 10, primary ? 0 : BORDER));
+        return t;
+    }
+
+    static LinearLayout row(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        return l;
+    }
+
+    static LinearLayout column(Context c) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        return l;
+    }
+
+    static LinearLayout.LayoutParams lp(int w, int h) { return new LinearLayout.LayoutParams(w, h); }
+
+    static LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    static void margins(View v, int l, int t, int r, int b) {
+        if (v.getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams) {
+            ((android.view.ViewGroup.MarginLayoutParams) v.getLayoutParams()).setMargins(l, t, r, b);
+        }
+    }
+
+    static String duration(long ms) {
+        if (ms < 0) return "";
+        long s = ms / 1000;
+        if (s < 1) return String.format(java.util.Locale.US, "%.1fs", ms / 1000.0);
+        if (s < 60) return s + "s";
+        return (s / 60) + "m " + (s % 60) + "s";
+    }
+
+    static String shortPath(String path) {
+        if (path == null) return "";
+        String home = CodexOverlay.home();
+        if (path.equals(home)) return "~";
+        if (path.startsWith(home + "/")) return "~" + path.substring(home.length());
+        return path;
+    }
+}

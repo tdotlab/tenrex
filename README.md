@@ -1,31 +1,83 @@
 # CodexLab
 
-Throwaway Android test app, Termux renamed to `com.cdxlab` (ten characters, the same length
-as `com.termux`), plus the build files and notes for unreleased 32-bit Codex work. Private
-repository: `tdotlab/codex-lab`. Codex source changes live as commits in
-`tdotlab/codex-armv7-source` (local clone `../CodexArmv7Source`).
+Android test app: Termux renamed to `com.cdxlab` (ten characters, the same length as
+`com.termux`) with a native Codex chat front end and Codex itself inside, plus the build
+files and notes for unreleased 32-bit Codex work. Private repository: `tdotlab/codex-lab`.
+Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clone
+`../CodexArmv7Source`).
 
 ## Status
 
-2026-11-28, label "Codex Lab", no Codex inside. Both include `proot-distro`; package name,
-ABI, signature (32-bit) and embedded bootstrap checked. T opened both on 2026-11-28 and
-reports they work; on the S25, proot-distro Debian with Hermes runs inside the arm64 one.
-APKs and bootstraps are not in Git.
+2026-11-28. Two launcher entries from one APK: "Codex Lab" (the chat front end) and "Lab
+Terminal" (the full Termux terminal, same prefix and home). Built and checked with `aapt` and
+`unzip`; not yet installed on a phone. The protocol it speaks was checked live against
+`codex app-server` on the A10e (`frontend/tools/probe-app-server.py`); the app itself has not
+run. APKs and bootstraps are not in Git.
 
-| File | Size | APK SHA-256 | Bootstrap SHA-256 |
+| File | Version | Codex inside | APK SHA-256 |
 | --- | --- | --- | --- |
-| `codexlab-arm64-debug.apk` (`arm64-v8a`) | 154 MB | `65451780...d0bc2` | `bootstrap-aarch64.zip` `98476298...3e1a74` |
-| `codexlab-armv7-debug.apk` (`armeabi-v7a`) | 148 MB | `3150c19a...f257ed` | `bootstrap-arm.zip` `0b9e65d2...41f3` |
+| `codexlab-0.3-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.3` (118003) | Termux's 0.172.0 | `240d1658...efff18` |
+| `codexlab-0.3-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.3` (118003) | ours, 0.174.0-alpha.9 | `1481d4a4...6e5fbc` |
+| `codexlab-arm64-debug.apk` | 0.118.0 (118) | none | `65451780...d0bc2` |
+| `codexlab-armv7-debug.apk` | 0.118.0 (118) | none | `3150c19a...f257ed` |
+
+The two older APKs are the terminal-only builds T installed on 2026-11-28 (on the S25,
+proot-distro Debian with Hermes runs inside the arm64 one). All four use Termux's public test
+key, so 0.3 installs over them and keeps the prefix. The armv7 Codex is the published
+0.174.0-alpha.9 build: none of the four unreleased patches below are in it.
+
+Bootstraps: `bootstrap-aarch64.zip` `98476298...3e1a74`, `bootstrap-arm.zip`
+`0b9e65d2...41f3`.
+
+## The app
+
+`frontend/` is compiled into `termux-app` by `build-app.sh`. It is written against
+`com.termux` names and renamed with the rest of the tree.
+
+- `CodexActivity` (launcher "Codex Lab") extends `codex/CodexChatActivity`. First launch runs
+  Termux's bootstrap install, then `CodexOverlay` copies `assets/cdxlab/prefix/` into the
+  prefix (Codex, `codex-code-mode-host`, the apt hook). It repeats after every APK update, so
+  upgrading the app upgrades Codex even though the bootstrap is never extracted twice.
+- `CodexClient` runs `codex app-server` as a child process in the Termux environment and
+  speaks its JSON-RPC over stdio.
+- The chat: thread list and new chat in a drawer, live streaming of messages, reasoning
+  summaries, commands with output, file changes and plans; steer while a turn runs, stop;
+  approval cards built from the server's own `availableDecisions`; model, effort, approval
+  mode and folder pickers; sign-in by browser, device code or API key; rate limits and
+  context left. Server warnings show once each.
+- The Terminal entry opens the ordinary Termux activity. Everything installed there is
+  visible to Codex and the reverse.
+- `pkg install` works: `prefix/etc/apt/apt.conf.d/99cdxlab-retarget` runs
+  `libexec/cdxlab/retarget.py --apt-hook` on every `.deb` before dpkg unpacks it, rewriting
+  `com.termux` to `com.cdxlab` at the same length. Tested in the builder on Termux's `tree`
+  and `jq` for arm (17 and 37 replacements, `dpkg-deb` reads both, no `com.termux` left).
+  It needs `python3`, which the bootstrap has; without it apt prints a warning and installs
+  unpatched.
+
+What the probe found that the code follows: `account/read` reports
+`requiresOpenaiAuth: true` even when signed in, so sign-in is shown only when `account` is
+null; approval requests offer `accept`, an "always allow this command prefix" amendment and
+`cancel`, not `decline` or `acceptForSession` (the card falls back to those three only when the
+list is missing). The arm64 Codex is older (0.172.0) and has not been probed.
 
 ## Build
 
-From Git Bash, with Docker Desktop running. `ARCH` is `aarch64` (default) or `arm`:
+From Git Bash, with Docker Desktop running. `ARCH` is `aarch64` (default) or `arm`.
 
 ```
-ARCH=arm bash run.sh       # bootstrap packages, hours
-ARCH=arm bash run-app.sh   # APK, a few minutes
-bash build-both.sh         # both architectures in turn, copying results here
+ARCH=arm OUT=codexlab-0.4-armv7.apk LAB_VERSION=0.4 bash run-app.sh   # APK, about 1 min
+ARCH=arm bash run.sh                     # bootstrap packages, hours
+VERSION=0.4 bash build-both.sh           # both bootstraps, then both APKs
 ```
+
+`run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
+build detached and waits. With `OUT` it copies the APK here and refuses to replace an
+existing file. `LAB_VERSION` (default 0.3) sets `versionName` `0.118.0+lab.<v>` and a rising
+`versionCode`. Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
+
+`payload/` (gitignored) holds the four binaries, stripped and already rewritten for
+`com.cdxlab` with `retarget.py`: `codex-aarch64` (Termux's 0.172.0 package),
+`codex-armv7` (ours), and `codex-code-mode-host-{aarch64,armv7}`.
 
 `run.sh` creates the `cdxlab-builder` container, starts `bootstrap.sh` inside it detached,
 then waits. Stopping the wait leaves the compile running. Log: `/home/builder/bootstrap.log`;
@@ -45,23 +97,24 @@ After a rebuild, search the unpacked zip for `/data/data/com.termux`; a successf
 alone did not catch the `termux-tools` problem. Expected leftovers are comments, examples and
 documentation in `termux-exec` and `proot-distro`, plus one error message in `proot`.
 
-`build-app.sh` renames `termux-app` (first built from `8629e632`; it takes upstream's default
-branch on a fresh clone), embeds the bootstrap and builds a debug APK signed with Termux's
-public test key. The only `com.termux` names left in the code are the third-party
-`termux-am-library` classes. Log: `/home/builder/app.log`; output:
-`termux-app/app/build/outputs/apk/debug/` in the builder.
-
+`build-app.sh` checks out `termux-app` at `8629e632` (`TERMUX_APP_REF`), adds the front end
+and its manifest entry (`frontend/patch-manifest.py`), renames everything, embeds the
+bootstrap and the Codex assets, and builds a debug APK signed with Termux's public test key.
+The only `com.termux` names left in the code are the third-party `termux-am-library` classes;
+the assets are added after that check because `retarget.py` names `com.termux` on purpose.
 It deletes `app/build` first and then checks that the APK contains the bootstrap: the native
 build does not notice a changed bootstrap file, and one rebuild on 2026-11-28 silently
 produced the previous APK.
 
 ## Remaining
 
-What the next build gets, and what the current one holds: [PACKAGES.md](PACKAGES.md).
+First run on the phones (T installs). Things to watch: first-launch overlay time on the A10e,
+the sign-in flow, approvals, and `pkg install` through the hook.
 
-Add Codex. The installed Codex binary holds four `com.termux`
-strings; same-length byte patching is untested. Both apps' `sshd` default to port 8022, and
-`openssh` is not in this bootstrap.
+Not done: the four unreleased patches and NEON in the armv7 Codex (one phone-target compile,
+on T's word); durations come from the phone's clock rather than the server's
+`startedAtMs`/`completedAtMs`; no OpenSSH (both apps' `sshd` would default to port 8022).
+What goes in next: [PACKAGES.md](PACKAGES.md).
 
 ## Audit and next build
 
@@ -118,12 +171,13 @@ in the container; linked at API 29 because Chromium builds V8 for it, so Android
 `Temporal` and `WebAssembly` are both `undefined` in a code cell on the phone; why
 `WebAssembly` is has not been checked.
 
-## Build containers (removed 2026-11-28)
+## Build containers
 
-`codex-wake`, `cdxlab-builder` and their volumes were deleted to free disk. Their source
-changes were first compared with the saved repos (all matched), and the build logs are in
-`C:\Users\ringd\tools\junk\cdxlab-build-logs-2026-11-28`. Neither rebuild below has been
-tried since.
+`cdxlab-builder` (label `scratch=cdxlab`) and its volume `cdxlab-work` were deleted on
+2026-11-28 to free disk, then recreated the same day for the front-end builds; the bootstraps
+were copied back in from here. They are running now. `codex-wake` stays removed; its source
+changes matched the saved repos, and the old build logs are in
+`C:\Users\ringd\tools\junk\cdxlab-build-logs-2026-11-28`.
 
 To rebuild `codex-code-mode-host`, make a new container from `codex-armv7-build` with:
 
@@ -134,17 +188,15 @@ To rebuild `codex-code-mode-host`, make a new container from `codex-armv7-build`
 
 `build-host.sh` recreates `/src/v8-armv7`. The first build compiles V8 again (about 2 h).
 
-For an APK from a saved bootstrap, do not start with `run.sh`, which begins the hours-long
-compile. Create the builder with the `docker volume create`, `docker run` and `chown`
-lines from `run.sh`, `docker cp` `bootstrap-<arch>.zip` into
-`/home/builder/termux-packages`, then use `run-app.sh`. It signs with the same public test
-key, so the APK should upgrade the installed app. It clones `termux-app` at upstream's
-default branch; the current APKs came from `8629e632`.
+To recreate the builder without the hours-long compile, do not start with `run.sh`. Use its
+`docker volume create`, `docker run` and `chown` lines, `docker cp` `bootstrap-<arch>.zip`
+into `/home/builder/termux-packages`, then use `run-app.sh`.
 
 ## Docker resources
 
 Kept: image `ghcr.io/termux/package-builder` (10 GB, pulled for this; remove when the
-experiment ends). The desktop Codex build's `codex-armv7-build` image and
-`codex-armv7-work` volume are also needed for the first rebuild above.
+experiment ends), the `cdxlab-builder` container and `cdxlab-work` volume while the app is
+being worked on. The desktop Codex build's `codex-armv7-build` image and `codex-armv7-work`
+volume are also needed for the code-mode rebuild above.
 
 `termux-app` is GPLv3-only. Anything distributed from it has to follow that.
