@@ -3,7 +3,7 @@
 Source read: 0.174.0-alpha.9 plus the release patches, in the `codex-wake` container (since
 removed; the source is in `codex-armv7-source`).
 Phone: Galaxy A10e, read-only checks. Changes are compiled and tested on x86-64 only; nothing
-has been changed, run or benchmarked on the phone.
+has been run or benchmarked on the phone; the one change made there is under Hooks prompt.
 
 ## Hooks prompt
 
@@ -22,6 +22,9 @@ Stop.
   0 with `--disable hooks`. The TUI prompt itself was not run with the flag.
 - No Supermemory login was found on the phone (no key in the SSH environment, no
   `credentials.json` under the home folder, four levels deep).
+- Applied 2026-11-28 at T's word, on the phone: `hooks.json` renamed to `hooks.json.off`, the
+  Supermemory server removed from `config.toml` (backup `config.toml.bak-2026-11-28`). `hooks/list`
+  then returned 0 hooks.
 
 ## Lag
 
