@@ -23,6 +23,10 @@ Hermes app, which stays out of this APK.
 | OpenSSH (`openssh`) | yes | yes | Not in either APK. Main Termux already uses port 8022, so ours needs another default. |
 | QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
 
+Features T has asked for (2026-11-29, not urgent): run Codex's commands from the chat (read as
+slash commands such as `/compact` and `/review`; today the chat sends them to the model as
+text, so each needs wiring to its `app-server` call).
+
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
 `com.cdxlab` is the same length as `com.termux`, so rewriting the path inside an official
