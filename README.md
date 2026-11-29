@@ -56,6 +56,8 @@ produced the previous APK.
 
 ## Remaining
 
+What the next build gets, and what the current one holds: [PACKAGES.md](PACKAGES.md).
+
 Install on a phone, then add Codex. The installed Codex binary holds four `com.termux`
 strings; same-length byte patching is untested. Both apps' `sshd` default to port 8022, and
 `openssh` is not in this bootstrap.
