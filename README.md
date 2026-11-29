@@ -8,7 +8,8 @@ repository: `tdotlab/codex-lab`. Codex source changes live as commits in
 ## Status
 
 2026-11-28, label "Codex Lab", no Codex inside. Both include `proot-distro`; package name,
-ABI, signature (32-bit) and embedded bootstrap checked. Neither has been installed or run.
+ABI, signature (32-bit) and embedded bootstrap checked. T opened both on 2026-11-28 and
+reports they work; on the S25, proot-distro Debian with Hermes runs inside the arm64 one.
 APKs and bootstraps are not in Git.
 
 | File | Size | APK SHA-256 | Bootstrap SHA-256 |
@@ -58,7 +59,7 @@ produced the previous APK.
 
 What the next build gets, and what the current one holds: [PACKAGES.md](PACKAGES.md).
 
-Install on a phone, then add Codex. The installed Codex binary holds four `com.termux`
+Add Codex. The installed Codex binary holds four `com.termux`
 strings; same-length byte patching is untested. Both apps' `sshd` default to port 8022, and
 `openssh` is not in this bootstrap.
 
