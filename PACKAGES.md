@@ -27,6 +27,10 @@ Features T has asked for (2026-11-29, not urgent): run Codex's commands from the
 slash commands such as `/compact` and `/review`; today the chat sends them to the model as
 text, so each needs wiring to its `app-server` call).
 
+Also from T (2026-11-29): Codex in the chat should be able to search past sessions. Asked
+"You cant search sessions?", Terra said it had no tool for that. The sessions are files under
+`~/.codex/sessions`; nothing tells the model to look there.
+
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
 `com.cdxlab` is the same length as `com.termux`, so rewriting the path inside an official
