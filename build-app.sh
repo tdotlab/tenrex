@@ -38,7 +38,7 @@ mods="app terminal-emulator terminal-view termux-shared"
 
 # Our own version on top of upstream 0.118.0, so an upgrade shows in app info and versionCode
 # keeps rising. LAB_VERSION is major.minor, e.g. 0.4 -> 0.118.0+lab.0.4, code 118004.
-LAB_VERSION=${LAB_VERSION:-0.5}
+LAB_VERSION=${LAB_VERSION:-0.6}
 lab_code=$((118000 + ${LAB_VERSION%%.*} * 100 + ${LAB_VERSION#*.}))
 sed -i -E "s/versionCode 118$/versionCode $lab_code/; s/versionName \"0.118.0\"/versionName \"0.118.0+lab.$LAB_VERSION\"/" app/build.gradle
 grep -q "versionCode $lab_code" app/build.gradle

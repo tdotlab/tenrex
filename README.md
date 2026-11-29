@@ -8,7 +8,9 @@ Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clon
 
 ## Status
 
-2026-11-29. The app is called Abrax (T's pick, for now). 0.5 is T's 0.4 feedback: short
+2026-11-29. The app is called Abrax (T's pick, for now). 0.6 is 0.5 with the extra-keys bar
+cut to one slim row that no longer swipes; armv7 tested on the A10e, both APKs in its Downloads.
+0.5 is T's 0.4 feedback: short
 labels ("Luna · Med"), a model sheet that fits and stays open, a Settings sheet (usage left or
 used), the folder chip cut to its name, and the terminal restyled with Termux's drawer replaced
 by ours. The armv7 build is installed and tested on the A10e over ADB; both APKs are in its
@@ -17,6 +19,8 @@ and T's notes on it drove 0.5. APKs and bootstraps are not in Git.
 
 | File | Version | Codex inside | APK SHA-256 |
 | --- | --- | --- | --- |
+| `codexlab-0.6-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.6` (118006) | Termux's 0.172.0 | `ad699c8e...4477f1` |
+| `codexlab-0.6-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.6` (118006) | ours, 0.174.0-alpha.9 | `8d2abefe...39063c` |
 | `codexlab-0.5-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.5` (118005) | Termux's 0.172.0 | `62e99228...50d6dd` |
 | `codexlab-0.5-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.5` (118005) | ours, 0.174.0-alpha.9 | `8d514dde...3d9004` |
 | `codexlab-0.4-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.4` (118004) | Termux's 0.172.0 | `d80d95d8...4eec9e` |
@@ -67,7 +71,9 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   short or full labels, extra keys, Termux's own terminal settings, sign out.
 - The Terminal tab is Termux's terminal engine (`terminal-emulator`, `TerminalView`)
   restyled: the app's colours (`colors.properties` still overrides), extra keys in the app's
-  palette, a 9dp default font instead of 12dp (pinch zoom still sets and remembers it), no
+  palette in one 34dp row (ESC, TAB, CTRL, ALT, -, /, arrows; swipe up on an arrow for
+  HOME, END, PGUP, PGDN, on - and / for | and ~; no swipe to Termux's text-input page; an
+  `extra-keys` line in `termux.properties` still overrides), a 9dp default font instead of 12dp (pinch zoom still sets and remembers it), no
   session-switch toasts, and a short Abrax welcome in place of Termux's `motd` (rewritten on
   start while it is the stock text; `~/.termux/motd.sh` overrides). Still Termux's: the
   long-press menu, its Settings screen and its dialogs. Everything installed there is
@@ -90,14 +96,14 @@ list is missing). The arm64 Codex is older (0.172.0) and has not been probed.
 From Git Bash, with Docker Desktop running. `ARCH` is `aarch64` (default) or `arm`.
 
 ```
-ARCH=arm OUT=codexlab-0.5-armv7.apk LAB_VERSION=0.5 bash run-app.sh   # APK, about 1 min
+ARCH=arm OUT=codexlab-0.6-armv7.apk LAB_VERSION=0.6 bash run-app.sh   # APK, about 1 min
 ARCH=arm bash run.sh                     # bootstrap packages, hours
-VERSION=0.5 bash build-both.sh           # both bootstraps, then both APKs
+VERSION=0.6 bash build-both.sh           # both bootstraps, then both APKs
 ```
 
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
-existing file. `LAB_VERSION` (default 0.5) sets `versionName` `0.118.0+lab.<v>` and a rising
+existing file. `LAB_VERSION` (default 0.6) sets `versionName` `0.118.0+lab.<v>` and a rising
 `versionCode`. Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
 
 `payload/` (gitignored) holds the four binaries, stripped and already rewritten for
@@ -133,7 +139,7 @@ produced the previous APK.
 
 ## Remaining
 
-0.5 on the S25 (T installs). Not checked on the A10e: the stop button (needs a running turn),
+0.6 on the S25 (T installs). Not checked on the A10e: the stop button (needs a running turn),
 the DRAWER extra key's redirect, and the 9dp default font (the A10e keeps T's pinched size, so
 only a fresh install shows it). Termux seams still showing: the terminal's long-press menu
 (copy, paste, More), Termux's own settings screen (reached from ours), and its dialogs (max

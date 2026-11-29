@@ -48,6 +48,42 @@ patch_file("app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActiv
      "        if (false) { // Abrax: the header shows the session"),
 ])
 
+# Extra keys: one slim row instead of two. HOME, END, PGUP and PGDN move to swipe-up popups on
+# the arrows, | and ~ on - and /. An extra-keys line in termux.properties still overrides.
+patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java", [
+    ("""    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP'], ['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]"; // Double row""",
+     """    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','TAB','CTRL','ALT',{key: '-', popup: '|'},{key: '/', popup: '~'},{key: 'LEFT', popup: 'HOME'},{key: 'DOWN', popup: 'PGDN'},{key: 'UP', popup: 'PGUP'},{key: 'RIGHT', popup: 'END'}]]"; // Abrax: single row"""),
+])
+
+# A row is 34dp instead of 37.5dp.
+patch_file("app/src/main/res/layout/activity_termux.xml", [
+    ("""            android:id="@+id/terminal_toolbar_view_pager"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="37.5dp\"""",
+     """            android:id="@+id/terminal_toolbar_view_pager"
+            android:visibility="gone"
+            android:layout_width="match_parent"
+            android:layout_height="34dp\""""),
+])
+
+# The bar no longer swipes over to Termux's text-input page: the keys are its only page.
+patch_file("app/src/main/java/com/termux/app/terminal/io/TerminalToolbarViewPager.java", [
+    ("""        public int getCount() {
+            return 2;""",
+     """        public int getCount() {
+            return 1; // Abrax: no swipe to the text-input page"""),
+])
+
+# Key labels at 12sp instead of the button style's 14sp.
+patch_file("termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java", [
+    ("""                button.setAllCaps(mButtonTextAllCaps);
+                button.setPadding(0, 0, 0, 0);""",
+     """                button.setAllCaps(mButtonTextAllCaps);
+                button.setPadding(0, 0, 0, 0);
+                button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);"""),
+])
+
 path = f"{root}/app/src/main/java/com/termux/app/TermuxActivity.java"
 src = open(path, encoding="utf-8").read()
 
