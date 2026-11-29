@@ -1,6 +1,7 @@
 # 32-bit Codex audit (2026-11-28)
 
-Source read: 0.174.0-alpha.9 plus the release patches, in the `codex-wake` container.
+Source read: 0.174.0-alpha.9 plus the release patches, in the `codex-wake` container (since
+removed; the source is in `codex-armv7-source`).
 Phone: Galaxy A10e, read-only checks. Changes are compiled and tested on x86-64 only; nothing
 has been changed, run or benchmarked on the phone.
 

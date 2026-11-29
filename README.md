@@ -94,7 +94,7 @@ TUI tests on x86-64 (2026-11-28): 139 pass across `startup_hooks_review`,
 
 `code-mode/out/codex-code-mode-host` (SHA-256 `df2ac4fa...2994a7`, 41.5 MB, ELF32 ARM,
 2026-11-28) is the second binary Codex looks for beside its executable. Built with
-`code-mode/build-host.sh` inside `codex-wake`, about 2 h at 4 jobs the first time.
+`code-mode/build-host.sh` (see Build containers below), about 2 h at 4 jobs the first time.
 
 Runs on the A10e (2026-11-28), from `~/codex-lab-test/bin/` beside a copy of the installed
 `codex`; `$PREFIX/bin` is unchanged. With `gpt-6-luna` under `codex exec`, JavaScript
@@ -118,18 +118,33 @@ in the container; linked at API 29 because Chromium builds V8 for it, so Android
 `Temporal` and `WebAssembly` are both `undefined` in a code cell on the phone; why
 `WebAssembly` is has not been checked.
 
-## Build container
+## Build containers (removed 2026-11-28)
 
-`codex-wake` (volumes `codex-wake-src` and `codex-wake-build`, label
-`scratch=codex-wake`) holds the patched source, the 4.2 GB V8 checkout at
-`/src/v8-armv7` and about 30 GB of build output. As root, i386 libc and libclang 21
-(apt.llvm.org) were added to it; they are lost if it is recreated. Remove it and its
-volumes once the phone build no longer needs them.
+`codex-wake`, `cdxlab-builder` and their volumes were deleted to free disk. Their source
+changes were first compared with the saved repos (all matched), and the build logs are in
+`C:\Users\ringd\tools\junk\cdxlab-build-logs-2026-11-28`. Neither rebuild below has been
+tried since.
+
+To rebuild `codex-code-mode-host`, make a new container from `codex-armv7-build` with:
+
+- a `codex-armv7-source` checkout at `/src`, volume `codex-armv7-work` at `/work` (NDK and
+  OpenSSL), and an empty volume at `/build`;
+- as root, i386 libc and libclang 21 from apt.llvm.org (the script names the packages);
+- a `cargo fetch` with `CARGO_HOME=/build/cargo`, since the script builds `--offline`.
+
+`build-host.sh` recreates `/src/v8-armv7`. The first build compiles V8 again (about 2 h).
+
+For an APK from a saved bootstrap, do not start with `run.sh`, which begins the hours-long
+compile. Create the builder with the `docker volume create`, `docker run` and `chown`
+lines from `run.sh`, `docker cp` `bootstrap-<arch>.zip` into
+`/home/builder/termux-packages`, then use `run-app.sh`. It signs with the same public test
+key, so the APK should upgrade the installed app. It clones `termux-app` at upstream's
+default branch; the current APKs came from `8629e632`.
 
 ## Docker resources
 
-Container `cdxlab-builder` and volume `cdxlab-work`, labelled `scratch=cdxlab`;
-image `ghcr.io/termux/package-builder` (pulled for this). Remove all three when
-the experiment ends.
+Kept: image `ghcr.io/termux/package-builder` (10 GB, pulled for this; remove when the
+experiment ends). The desktop Codex build's `codex-armv7-build` image and
+`codex-armv7-work` volume are also needed for the first rebuild above.
 
 `termux-app` is GPLv3-only. Anything distributed from it has to follow that.

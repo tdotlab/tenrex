@@ -35,8 +35,9 @@ aarch64 index:
 - Termux publishes no `codex` for `arm`. Our own 32-bit build is made for `com.termux` and
   could be rewritten the same way (untested).
 
-Compiling Codex from source here is blocked: Docker's disk lives on `C:`, which had 3.1 GB
-free.
+Compiling Codex from source here is still short of room: Docker's disk lives on `C:`, which
+had about 25 GB free after the 2026-11-28 cleanup. The space freed inside Docker reaches
+`C:` only after its disk file is compacted (not done).
 
 ## In the current APKs
 
