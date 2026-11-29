@@ -1,19 +1,28 @@
 package com.termux.app.codex;
 
-import android.app.Activity;
-import android.app.AlertDialog;
+import android.Manifest;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -22,7 +31,9 @@ import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -43,6 +54,7 @@ import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -54,17 +66,32 @@ import java.util.UUID;
 /**
  * The chat front end. Everything Codex does arrives as app-server notifications and lands in
  * {@link ChatItem}s; the list redraws changed rows at most every {@link #FLUSH_MS}.
- * The Termux specifics (bootstrap, service, terminal) live in the subclass.
+ * The Termux specifics (bootstrap, service, terminal) live in the subclass, which is Termux's own
+ * TermuxActivity (patched by frontend/patch-termux.py): one activity, a Chat tab and a Terminal tab.
  */
-public abstract class CodexChatActivity extends Activity implements CodexClient.Listener {
+public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompatActivity implements CodexClient.Listener {
 
     protected abstract void ensureBootstrap(Runnable done);
-    protected abstract void openTerminal();
     protected abstract void startBackgroundService();
+    protected abstract String terminalTitle();
+    protected abstract String terminalSubtitle();
+    protected abstract void openTerminalDrawer();
+    protected abstract boolean terminalDrawerOpen();
+    protected abstract void closeTerminalDrawer();
+    protected abstract void newTerminalSession();
+    /** Focus (and so the keyboard) moves to the terminal when shown and leaves it when hidden. */
+    protected abstract void onTerminalTabShown(boolean shown);
 
+    static final String APP_NAME = "Abrax";
     private static final int FLUSH_MS = 70;
+    private static final int REQ_MIC = 7301;
     private static final Object PAYLOAD = new Object();
     private static final String[] MODES = {"Default", "Ask first", "Full access"};
+    private static final String[] MODE_HINTS = {
+        "Follow ~/.codex/config.toml",
+        "Approve anything not known to be safe",
+        "Run anything without asking. There is no sandbox on Android."
+    };
 
     private final Handler mMain = new Handler(Looper.getMainLooper());
     private final CodexClient mClient = CodexClient.get();
@@ -81,9 +108,19 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     private DrawerLayout mDrawer;
     private LinearLayout mThreadList;
     private TextView mTitle, mSubtitle, mBanner, mStatusText, mStatusTime, mSend, mUsage, mSignInStatus;
-    private TextView mChipModel, mChipEffort, mChipMode, mChipFolder;
-    private View mStatusBar, mEmpty, mSignIn;
+    private TextView mChipModel, mChipMode, mChipFolder;
+    private TextView mTabChat, mTabTerminal, mPlus;
+    private View mStatusBar, mEmpty, mSignIn, mChatColumn, mTerminalArea;
     private EditText mInput;
+    private boolean mTerminalTab;
+
+    // dictation
+    private SpeechRecognizer mRecognizer;
+    private boolean mListening;
+    private String mDictBase = "", mDictDone = "";
+    private View mComposerTools, mDictTools;
+    private WaveView mWave;
+    private View mMic;
 
     private String mThreadId, mThreadName, mTurnId;
     private boolean mAwaiting;          // sent, turn not started yet
@@ -117,7 +154,23 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
             getWindow().setNavigationBarColor(Ui.BG);
         }
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        setContentView(buildUi());
+    }
+
+    /**
+     * Called by the subclass once its own layout is set: moves {@code terminalArea} (Termux's
+     * terminal, extra keys and session drawer) into the tab stack under the shared header.
+     */
+    protected final void installChat(View terminalArea) {
+        ViewGroup root = (ViewGroup) terminalArea.getParent();
+        int index = root.indexOfChild(terminalArea);
+        root.removeView(terminalArea);
+        mTerminalArea = terminalArea;
+        View shell = buildUi(terminalArea);
+        ViewGroup.LayoutParams lp = root instanceof LinearLayout
+            ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            : new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        root.addView(shell, index, lp);
+        showTab(mPrefs.getBoolean("terminalTab", false), false);
         refreshChips();
         refreshHeader();
         updateWorking();
@@ -127,7 +180,14 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     }
 
     @Override
+    protected void onPause() {
+        stopDictation(true);
+        super.onPause();
+    }
+
+    @Override
     protected void onDestroy() {
+        stopDictation(false);
         mClient.removeListener(this);
         mMain.removeCallbacksAndMessages(null);
         super.onDestroy();
@@ -135,8 +195,64 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
 
     @Override
     public void onBackPressed() {
-        if (mDrawer.isDrawerOpen(Gravity.START)) mDrawer.closeDrawer(Gravity.START);
-        else super.onBackPressed();
+        if (mDrawer != null && mDrawer.isDrawerOpen(Gravity.START)) { mDrawer.closeDrawer(Gravity.START); return; }
+        if (mListening) { stopDictation(true); return; }
+        if (mTerminalTab) {
+            if (terminalDrawerOpen()) closeTerminalDrawer();
+            else showTab(false, true);
+            return;
+        }
+        moveTaskToBack(true);
+    }
+
+    // ------------------------------------------------------------------ tabs
+
+    protected final void showChatTab() { if (mTerminalTab) showTab(false, true); }
+
+    private void showTab(boolean terminal, boolean user) {
+        if (mChatColumn == null) return;
+        boolean changed = terminal != mTerminalTab;
+        mTerminalTab = terminal;
+        mPrefs.edit().putBoolean("terminalTab", terminal).apply();
+        if (terminal) {
+            stopDictation(true);
+            mInput.clearFocus();
+            mChatColumn.setVisibility(View.GONE);
+            ((ViewGroup) mTerminalArea).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            mTerminalArea.setVisibility(View.VISIBLE);
+            mDrawer.closeDrawer(Gravity.START, false);
+            mDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        } else {
+            // INVISIBLE, not GONE: the terminal keeps its size, so a session can start behind the
+            // chat. Blocking focus keeps Termux's own focus requests (and keyboard) off it.
+            ((ViewGroup) mTerminalArea).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            mTerminalArea.setVisibility(View.INVISIBLE);
+            mChatColumn.setVisibility(View.VISIBLE);
+            mDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
+        }
+        styleTab(mTabChat, !terminal);
+        styleTab(mTabTerminal, terminal);
+        mPlus.setContentDescription(terminal ? "New terminal session" : "New chat");
+        refreshHeader();
+        if (changed || !user) onTerminalTabShown(terminal);
+        if (!terminal && changed) hideKeyboard();
+    }
+
+    private void styleTab(TextView t, boolean selected) {
+        t.setTextColor(selected ? 0xFF000000 : Ui.MUTED);
+        t.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        t.setBackground(selected ? Ui.round(this, Ui.ACCENT, 14, 0) : null);
+    }
+
+    /** The subclass calls this when sessions or their titles change. */
+    protected final void refreshTerminalHeader() {
+        if (mTerminalTab) refreshHeader();
+    }
+
+    private void hideKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        View v = getCurrentFocus();
+        if (imm != null) imm.hideSoftInputFromWindow(v != null ? v.getWindowToken() : mDrawer.getWindowToken(), 0);
     }
 
     private void afterBootstrap() {
@@ -294,8 +410,8 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
                 JSONObject last = tu.optJSONObject("last");
                 if (win > 0 && last != null) {
                     long used = last.optLong("totalTokens", 0);
-                    long left = Math.max(0, Math.min(100, 100 - used * 100 / win));
-                    mContext = left + "% context left";
+                    long pct = Math.max(0, Math.min(100, used * 100 / win));
+                    mContext = pct + "% used";
                     refreshHeader();
                 }
                 break;
@@ -315,7 +431,12 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
             case "warning": {
                 // Server warnings (missing helpers, skill budget) repeat on every thread; show each once.
                 String msg = str(p, "message");
-                if (msg != null && !msg.isEmpty() && mWarned.add(msg)) notice(msg, false);
+                if (msg != null && !msg.isEmpty() && mWarned.add(msg)) {
+                    ChatItem c = new ChatItem(ChatItem.NOTICE);
+                    c.text.append(msg);
+                    c.status = "warning";
+                    add(c);
+                }
                 break;
             }
             case "account/login/completed": {
@@ -389,7 +510,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     public void onServerRequest(Object id, String method, JSONObject p) {
         String tid = str(p, "threadId");
         if (tid != null && mThreadId != null && !tid.equals(mThreadId)) {
-            mClient.respondError(id, "That chat is not open in Codex Lab");
+            mClient.respondError(id, "That chat is not open in " + APP_NAME);
             return;
         }
         switch (method) {
@@ -451,7 +572,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
                 break;
             }
             default:
-                mClient.respondError(id, "Codex Lab does not handle " + method + " yet");
+                mClient.respondError(id, APP_NAME + " does not handle " + method + " yet");
         }
         updateWorking();
     }
@@ -551,7 +672,8 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
                 else if (!content.isEmpty() && c.text.length() == 0) c.text.append(content);
                 if (phase == 1) { c.status = "inProgress"; c.startedAt = now; }
                 else {
-                    if (phase == 2 && c.durationMs < 0) c.durationMs = now - c.startedAt;
+                    // Only a start we saw gives a real duration; otherwise it reads "Thought".
+                    if (phase == 2 && c.durationMs < 0 && c.running()) c.durationMs = now - c.startedAt;
                     c.status = "completed";
                 }
                 break;
@@ -730,13 +852,28 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
 
     private boolean atBottom() { return mList == null || !mList.canScrollVertically(1); }
 
+    /** Scroll exactly to the bottom of the last row: no overshoot, so no jump. */
     private void stickToBottom() {
         mList.post(() -> {
             int last = mItems.size() - 1;
             if (last < 0) return;
-            if (mLayout.findLastVisibleItemPosition() < last) mList.scrollToPosition(last);
-            mList.post(() -> mList.scrollBy(0, Math.max(1, mList.getHeight() * 4)));
+            View v = mLayout.findViewByPosition(last);
+            if (v == null) {
+                mList.scrollToPosition(last);
+                mList.post(this::alignLast);
+            } else {
+                alignLast();
+            }
         });
+    }
+
+    private void alignLast() {
+        int last = mItems.size() - 1;
+        View v = last < 0 ? null : mLayout.findViewByPosition(last);
+        if (v == null) return;
+        int bottom = v.getBottom() + ((RecyclerView.LayoutParams) v.getLayoutParams()).bottomMargin;
+        int d = bottom - (mList.getHeight() - mList.getPaddingBottom());
+        if (d > 0) mList.scrollBy(0, d);
     }
 
     private void clearChat() {
@@ -881,7 +1018,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         TextView sub = Ui.text(this, 12, Ui.FAINT);
         long ts = t.optLong("updatedAt", t.optLong("createdAt", 0));
         if (ts > 0 && ts < 100_000_000_000L) ts *= 1000;
-        String when = ts > 0 ? DateUtils.getRelativeTimeSpanString(ts, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS).toString() : "";
+        String when = ts > 0 ? relative(ts) : "";
         String cwd = Ui.shortPath(str(t, "cwd"));
         sub.setText(when + (cwd.isEmpty() ? "" : "  ·  " + cwd));
         sub.setSingleLine(true);
@@ -1058,7 +1195,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     }
 
     private String currentActivity() {
-        if (mTurnId == null) return "Sending";
+        if (mTurnId == null) return "Sending…";
         for (ChatItem c : mItems) {
             if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) return "Waiting for you";
         }
@@ -1068,16 +1205,16 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
             switch (c.kind) {
                 case ChatItem.REASONING: {
                     String last = ChatItem.lastLines(c.text, 1).replace("**", "").trim();
-                    return last.isEmpty() || last.length() > 60 ? "Thinking" : last;
+                    return last.isEmpty() || last.length() > 60 ? "Thinking…" : last;
                 }
                 case ChatItem.COMMAND: return "Running " + (c.text.length() > 0 ? c.text.toString() : c.title);
-                case ChatItem.FILES: return "Editing files";
+                case ChatItem.FILES: return "Editing files…";
                 case ChatItem.TOOL: return c.title;
-                case ChatItem.ASSISTANT: return "Writing";
+                case ChatItem.ASSISTANT: return "Writing…";
                 default: break;
             }
         }
-        return "Working";
+        return "Working…";
     }
 
     private void banner(String text, boolean actionable) {
@@ -1106,6 +1243,11 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
 
     private void refreshHeader() {
         if (mTitle == null) return;
+        if (mTerminalTab) {
+            mTitle.setText(terminalTitle());
+            mSubtitle.setText(terminalSubtitle());
+            return;
+        }
         String title = mThreadName;
         if (title == null || title.isEmpty()) {
             for (ChatItem c : mItems) if (c.kind == ChatItem.USER) { title = c.text.toString(); break; }
@@ -1124,12 +1266,11 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     private void refreshChips() {
         if (mChipModel == null) return;
         String m = displayModel();
-        mChipModel.setText(m == null ? "Model" : m);
         String e = mEffort != null ? mEffort : mServerEffort;
-        mChipEffort.setText(e == null ? "Effort" : e);
-        mChipMode.setText(MODES[mMode]);
+        mChipModel.setText((m == null ? "Model" : m) + (e == null ? "" : "  " + e) + "  ▾");
+        mChipMode.setText(MODES[mMode] + "  ▾");
         mChipMode.setTextColor(mMode == 2 ? Ui.AMBER : Ui.MUTED);
-        mChipFolder.setText(Ui.shortPath(mCwd));
+        mChipFolder.setText(Ui.shortPath(mCwd) + "  ▾");
         refreshHeader();
     }
 
@@ -1159,8 +1300,16 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         long resets = w.optLong("resetsAt", 0);
         if (resets > 0) {
             if (resets < 100_000_000_000L) resets *= 1000;
-            sb.append(", resets ").append(DateUtils.getRelativeTimeSpanString(resets, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS));
+            sb.append(", resets ").append(relative(resets));
         }
+    }
+
+    /** "just now", "5 minutes ago", "in 3 hours": DateUtils without "0 minutes ago" or "In". */
+    private static String relative(long ts) {
+        long now = System.currentTimeMillis();
+        if (Math.abs(now - ts) < DateUtils.MINUTE_IN_MILLIS) return "just now";
+        String s = DateUtils.getRelativeTimeSpanString(ts, now, DateUtils.MINUTE_IN_MILLIS).toString();
+        return s.startsWith("In ") ? "in " + s.substring(3) : s;
     }
 
     private void updateEmpty() {
@@ -1191,82 +1340,215 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
             loadModels(() -> { if (mModels.length() > 0) pickModel(); else toast("No models available yet"); });
             return;
         }
-        final List<String> ids = new ArrayList<>();
-        List<String> labels = new ArrayList<>();
-        ids.add(null);
-        labels.add("Config default");
-        for (int i = 0; i < mModels.length(); i++) {
-            JSONObject m = mModels.optJSONObject(i);
-            String id = m.optString("model", m.optString("id"));
-            ids.add(id);
-            String d = str(m, "displayName");
-            labels.add(d == null || d.isEmpty() ? id : d);
-        }
-        dialog().setTitle("Model").setItems(labels.toArray(new String[0]), (d, which) -> {
-            mModel = ids.get(which);
-            mPrefs.edit().putString("model", mModel).apply();
-            if (mModel == null) mPrefs.edit().remove("model").apply();
-            refreshChips();
-        }).show();
+        LinearLayout root = sheetBody("Model and reasoning", null);
+        LinearLayout list = Ui.column(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        root.addView(scroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Dialog d = sheet(root);
+        renderModelSheet(list, d);
+        d.show();
     }
 
-    private void pickEffort() {
-        String m = mModel != null ? mModel : mServerModel;
-        final List<String> efforts = new ArrayList<>();
-        for (int i = 0; i < mModels.length(); i++) {
+    private JSONObject modelInfo(String id) {
+        for (int i = 0; id != null && i < mModels.length(); i++) {
             JSONObject o = mModels.optJSONObject(i);
-            if (o == null || m == null || !(m.equals(o.optString("model")) || m.equals(o.optString("id")))) continue;
-            JSONArray s = o.optJSONArray("supportedReasoningEfforts");
-            for (int j = 0; s != null && j < s.length(); j++) {
-                JSONObject eo = s.optJSONObject(j);
-                if (eo != null) efforts.add(eo.optString("reasoningEffort"));
-            }
+            if (o != null && (id.equals(o.optString("model")) || id.equals(o.optString("id")))) return o;
         }
-        if (efforts.isEmpty()) { efforts.add("low"); efforts.add("medium"); efforts.add("high"); efforts.add("xhigh"); }
-        efforts.add(0, null);
-        List<String> labels = new ArrayList<>();
-        for (String e : efforts) labels.add(e == null ? "Model default" : e);
-        dialog().setTitle("Reasoning effort").setItems(labels.toArray(new String[0]), (d, which) -> {
-            mEffort = efforts.get(which);
-            if (mEffort == null) mPrefs.edit().remove("effort").apply();
-            else mPrefs.edit().putString("effort", mEffort).apply();
-            refreshChips();
-        }).show();
+        return null;
+    }
+
+    private void renderModelSheet(final LinearLayout list, final Dialog d) {
+        list.removeAllViews();
+        sheetSection(list, "MODEL");
+        String fromConfig = mServerModel == null ? null : displayName(mServerModel);
+        sheetRow(list, "Config default", fromConfig == null ? "Whatever ~/.codex/config.toml says" : fromConfig, mModel == null, false,
+            v -> { setModel(null); renderModelSheet(list, d); });
+        for (int i = 0; i < mModels.length(); i++) {
+            JSONObject m = mModels.optJSONObject(i);
+            final String id = m.optString("model", m.optString("id"));
+            String label = str(m, "displayName");
+            sheetRow(list, label == null || label.isEmpty() ? id : label, str(m, "description"), id.equals(mModel), false,
+                v -> { setModel(id); renderModelSheet(list, d); });
+        }
+
+        JSONObject info = modelInfo(mModel != null ? mModel : mServerModel);
+        sheetSection(list, "REASONING");
+        String def = info == null ? null : str(info, "defaultReasoningEffort");
+        sheetRow(list, "Model default", def, mEffort == null, false, v -> { setEffort(null); d.dismiss(); });
+        JSONArray s = info == null ? null : info.optJSONArray("supportedReasoningEfforts");
+        List<String[]> efforts = new ArrayList<>();
+        for (int j = 0; s != null && j < s.length(); j++) {
+            JSONObject eo = s.optJSONObject(j);
+            if (eo != null) efforts.add(new String[]{eo.optString("reasoningEffort"), str(eo, "description")});
+        }
+        if (efforts.isEmpty()) for (String e : new String[]{"low", "medium", "high", "xhigh"}) efforts.add(new String[]{e, null});
+        for (final String[] e : efforts) {
+            sheetRow(list, e[0], e[1], e[0].equals(mEffort), false, v -> { setEffort(e[0]); d.dismiss(); });
+        }
+    }
+
+    private String displayName(String id) {
+        JSONObject o = modelInfo(id);
+        String n = o == null ? null : str(o, "displayName");
+        return n == null || n.isEmpty() ? id : n;
+    }
+
+    private void setModel(String id) {
+        mModel = id;
+        if (id == null) mPrefs.edit().remove("model").apply();
+        else mPrefs.edit().putString("model", id).apply();
+        // An effort the new model does not offer would be rejected by the server.
+        JSONObject info = modelInfo(id != null ? id : mServerModel);
+        JSONArray s = info == null ? null : info.optJSONArray("supportedReasoningEfforts");
+        if (mEffort != null && s != null && s.length() > 0) {
+            boolean ok = false;
+            for (int j = 0; j < s.length(); j++) {
+                JSONObject eo = s.optJSONObject(j);
+                if (eo != null && mEffort.equals(eo.optString("reasoningEffort"))) ok = true;
+            }
+            if (!ok) setEffort(null);
+        }
+        refreshChips();
+    }
+
+    private void setEffort(String e) {
+        mEffort = e;
+        if (e == null) mPrefs.edit().remove("effort").apply();
+        else mPrefs.edit().putString("effort", e).apply();
+        refreshChips();
     }
 
     private void pickMode() {
-        String[] labels = {
-            "Default: follow ~/.codex/config.toml",
-            "Ask first: approve anything not known to be safe",
-            "Full access: run anything without asking. There is no sandbox on Android."
-        };
-        dialog().setTitle("Approvals").setItems(labels, (d, which) -> {
-            mMode = which;
-            mPrefs.edit().putInt("mode", mMode).apply();
-            refreshChips();
-        }).show();
+        LinearLayout root = sheetBody("Approvals", null);
+        final Dialog d = sheet(root);
+        for (int i = 0; i < MODES.length; i++) {
+            final int which = i;
+            sheetRow(root, MODES[i], MODE_HINTS[i], mMode == i, i == 2, v -> {
+                mMode = which;
+                mPrefs.edit().putInt("mode", mMode).apply();
+                refreshChips();
+                d.dismiss();
+            });
+        }
+        d.show();
     }
 
+    // ------------------------------------------------------------------ folder browser
+
     private void pickFolder() {
-        final EditText e = new EditText(this);
-        e.setSingleLine(true);
-        e.setText(mCwd);
-        e.setTextColor(Ui.TEXT);
-        e.setTypeface(Ui.MONO);
-        FrameLayout f = new FrameLayout(this);
-        f.setPadding(dp(20), dp(8), dp(20), 0);
-        f.addView(e);
-        dialog().setTitle("Working folder").setView(f)
-            .setPositiveButton("Use", (d, w) -> setCwd(e.getText().toString().trim()))
-            .setNeutralButton("Home", (d, w) -> setCwd(CodexOverlay.home()))
-            .setNegativeButton("Cancel", null).show();
+        File start = new File(mCwd);
+        if (!start.isDirectory()) start = new File(CodexOverlay.home());
+        final File[] cur = {start};
+        LinearLayout root = sheetBody("Working folder", null);
+        final TextView path = Ui.mono(this, 13, Ui.MUTED);
+        path.setPadding(dp(20), 0, dp(20), dp(10));
+        root.addView(path);
+        root.addView(divider());
+        final LinearLayout list = Ui.column(this);
+        final ScrollView scroll = new ScrollView(this);
+        scroll.addView(list);
+        int h = Math.min(dp(380), (int) (getResources().getDisplayMetrics().heightPixels * 0.5f));
+        root.addView(scroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, h));
+        root.addView(divider());
+        LinearLayout actions = Ui.row(this);
+        actions.setPadding(dp(16), dp(12), dp(16), dp(4));
+        TextView home = Ui.button(this, "Home", false);
+        TextView make = Ui.button(this, "New folder", false);
+        TextView use = Ui.button(this, "Use this folder", true);
+        actions.addView(home);
+        actions.addView(make);
+        Ui.margins(make, dp(8), 0, 0, 0);
+        actions.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        actions.addView(use);
+        root.addView(actions, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final Dialog d = sheet(root);
+
+        final Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            File dir = cur[0];
+            path.setText(Ui.shortPath(dir.getAbsolutePath()));
+            list.removeAllViews();
+            scroll.scrollTo(0, 0);
+            List<String> recent = recentFolders();
+            recent.remove(dir.getAbsolutePath());
+            if (!recent.isEmpty()) {
+                sheetSection(list, "RECENT");
+                for (final String r : recent) {
+                    folderRow(list, Ui.shortPath(r), true, v -> { cur[0] = new File(r); render[0].run(); });
+                }
+                sheetSection(list, "FOLDERS");
+            }
+            final File parent = dir.getParentFile();
+            if (parent != null) folderRow(list, "..", false, v -> { cur[0] = parent; render[0].run(); });
+            File[] kids = dir.listFiles(File::isDirectory);
+            if (kids == null || kids.length == 0) {
+                TextView t = Ui.text(this, 14, Ui.FAINT);
+                t.setText(kids == null ? "Can't read this folder." : "No folders here.");
+                t.setPadding(dp(20), dp(12), dp(20), dp(12));
+                list.addView(t);
+                return;
+            }
+            Arrays.sort(kids, (a, b) -> {
+                boolean ha = a.getName().startsWith("."), hb = b.getName().startsWith(".");
+                if (ha != hb) return ha ? 1 : -1;
+                return a.getName().compareToIgnoreCase(b.getName());
+            });
+            for (final File k : kids) {
+                folderRow(list, k.getName() + "/", k.getName().startsWith("."), v -> { cur[0] = k; render[0].run(); });
+            }
+        };
+        home.setOnClickListener(v -> { cur[0] = new File(CodexOverlay.home()); render[0].run(); });
+        make.setOnClickListener(v -> {
+            final EditText name = field("Folder name", false);
+            panel("New folder in " + Ui.shortPath(cur[0].getAbsolutePath()), null, name, "Create", () -> {
+                String n = name.getText().toString().trim();
+                if (n.isEmpty() || n.contains("/")) { toast("Not a folder name"); return; }
+                File f = new File(cur[0], n);
+                if (!f.isDirectory() && !f.mkdirs()) { toast("Could not create " + n); return; }
+                cur[0] = f;
+                render[0].run();
+            }, null, null).show();
+        });
+        use.setOnClickListener(v -> { setCwd(cur[0].getAbsolutePath()); d.dismiss(); });
+        render[0].run();
+        d.show();
+    }
+
+    private void folderRow(LinearLayout parent, String label, boolean dim, View.OnClickListener l) {
+        TextView t = Ui.mono(this, 14, dim ? Ui.MUTED : Ui.TEXT);
+        t.setText(label);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        t.setPadding(dp(20), dp(12), dp(20), dp(12));
+        t.setBackground(Ui.ripple(this, Ui.SURFACE, 0, 0));
+        t.setOnClickListener(l);
+        parent.addView(t, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private List<String> recentFolders() {
+        List<String> out = new ArrayList<>();
+        for (String s : mPrefs.getString("recentCwds", "").split("\n")) {
+            if (!s.isEmpty() && new File(s).isDirectory() && !out.contains(s)) out.add(s);
+        }
+        return out;
+    }
+
+    private void rememberFolder(String path) {
+        List<String> r = recentFolders();
+        r.remove(path);
+        r.add(0, path);
+        while (r.size() > 5) r.remove(r.size() - 1);
+        mPrefs.edit().putString("recentCwds", TextUtils.join("\n", r)).apply();
     }
 
     private void setCwd(String path) {
         if (path.startsWith("~")) path = CodexOverlay.home() + path.substring(1);
         File f = new File(path);
         if (!f.isDirectory()) { toast("No such folder: " + path); return; }
+        rememberFolder(mCwd);
         mCwd = f.getAbsolutePath();
+        rememberFolder(mCwd);
         mCwdDirty = mThreadId != null;
         mPrefs.edit().putString("cwd", mCwd).apply();
         refreshChips();
@@ -1308,15 +1590,8 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
     }
 
     private void loginApiKey() {
-        final EditText e = new EditText(this);
-        e.setSingleLine(true);
-        e.setHint("sk-...");
-        e.setTextColor(Ui.TEXT);
-        e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        FrameLayout f = new FrameLayout(this);
-        f.setPadding(dp(20), dp(8), dp(20), 0);
-        f.addView(e);
-        dialog().setTitle("OpenAI API key").setView(f).setPositiveButton("Sign in", (d, w) -> {
+        final EditText e = field("sk-...", true);
+        panel("OpenAI API key", "Codex keeps it in this app's home, as a terminal login would.", e, "Sign in", () -> {
             String key = e.getText().toString().trim();
             if (key.isEmpty()) return;
             JSONObject p = obj("type", "apiKey");
@@ -1324,15 +1599,15 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
             mClient.request("account/login/start", p, (r, err) -> {
                 if (r == null) mSignInStatus.setText("Sign-in failed: " + message(err));
             });
-        }).setNegativeButton("Cancel", null).show();
+        }, null, null).show();
     }
 
     private void signOut() {
-        dialog().setTitle("Sign out of Codex?").setMessage("This removes the saved login from this app.")
-            .setPositiveButton("Sign out", (d, w) -> mClient.request("account/logout", new JSONObject(), (r, e) -> {
+        panel("Sign out of Codex?", "This removes the saved login from this app.", null, "Sign out",
+            () -> mClient.request("account/logout", new JSONObject(), (r, e) -> {
                 newChat();
                 showSignIn(true);
-            })).setNegativeButton("Cancel", null).show();
+            }), null, null).show();
     }
 
     private void showLog() {
@@ -1342,12 +1617,14 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         TextView t = Ui.mono(this, 11, Ui.MUTED);
         t.setText(text);
         t.setTextIsSelectable(true);
-        t.setPadding(dp(16), dp(8), dp(16), dp(8));
-        ScrollView s = new ScrollView(this);
+        t.setPadding(dp(12), dp(8), dp(12), dp(8));
+        final ScrollView s = new ScrollView(this);
+        s.setBackground(Ui.round(this, Ui.CODE_BG, 10, Ui.BORDER));
         s.addView(t);
         s.post(() -> s.fullScroll(View.FOCUS_DOWN));
-        dialog().setTitle("Codex log").setView(s).setPositiveButton("Close", null)
-            .setNeutralButton("Copy", (d, w) -> copy(text)).show();
+        s.setLayoutParams(Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT,
+            (int) (getResources().getDisplayMetrics().heightPixels * 0.55f)));
+        panel("Codex log", null, s, "Close", () -> {}, "Copy", () -> copy(text)).show();
     }
 
     private void restartCodex() {
@@ -1361,7 +1638,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
 
     // ------------------------------------------------------------------ views
 
-    private View buildUi() {
+    private View buildUi(View terminalArea) {
         mDrawer = new DrawerLayout(this);
         mDrawer.setBackgroundColor(Ui.BG);
         mDrawer.setScrimColor(0x99000000);
@@ -1369,10 +1646,14 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         LinearLayout main = Ui.column(this);
         main.setBackgroundColor(Ui.BG);
 
+        // One header for both tabs: menu, title, the Chat | Terminal switch, new.
         LinearLayout bar = Ui.row(this);
         bar.setPadding(dp(4), dp(6), dp(4), dp(6));
-        TextView menu = icon("☰", "Chats");
-        menu.setOnClickListener(v -> mDrawer.openDrawer(Gravity.START));
+        TextView menu = icon("☰", "Menu");
+        menu.setOnClickListener(v -> {
+            if (mTerminalTab) openTerminalDrawer();
+            else mDrawer.openDrawer(Gravity.START);
+        });
         LinearLayout titles = Ui.column(this);
         mTitle = Ui.text(this, 16, Ui.TEXT);
         mTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -1384,25 +1665,44 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         titles.addView(mTitle);
         titles.addView(mSubtitle);
         Ui.margins(mSubtitle, 0, dp(3), 0, 0);
-        TextView plus = icon("+", "New chat");
-        plus.setTextSize(24);
-        plus.setOnClickListener(v -> newChat());
-        TextView term = icon(">_", "Terminal");
-        term.setTypeface(Ui.MONO, Typeface.BOLD);
-        term.setTextSize(15);
-        term.setOnClickListener(v -> openTerminal());
+        LinearLayout pill = Ui.row(this);
+        pill.setBackground(Ui.round(this, Ui.SURFACE, 17, Ui.BORDER));
+        pill.setPadding(dp(3), dp(3), dp(3), dp(3));
+        mTabChat = tab("Chat");
+        mTabTerminal = tab("Terminal");
+        mTabChat.setOnClickListener(v -> showTab(false, true));
+        mTabTerminal.setOnClickListener(v -> showTab(true, true));
+        pill.addView(mTabChat);
+        pill.addView(mTabTerminal);
+        mPlus = icon("+", "New chat");
+        mPlus.setTextSize(24);
+        mPlus.setOnClickListener(v -> {
+            if (mTerminalTab) newTerminalSession();
+            else newChat();
+            refreshHeader();
+        });
         bar.addView(menu);
         bar.addView(titles, Ui.weight());
-        bar.addView(plus);
-        bar.addView(term);
+        bar.addView(pill);
+        Ui.margins(pill, dp(8), 0, dp(2), 0);
+        bar.addView(mPlus);
         main.addView(bar, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         main.addView(divider());
+
+        FrameLayout stack = new FrameLayout(this);
+        stack.addView(terminalArea, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout chat = Ui.column(this);
+        chat.setBackgroundColor(Ui.BG);
+        chat.setClickable(true);
+        mChatColumn = chat;
+        stack.addView(chat, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        main.addView(stack, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         mBanner = Ui.text(this, 13, Ui.MUTED);
         mBanner.setPadding(dp(16), dp(9), dp(16), dp(9));
         mBanner.setBackgroundColor(Ui.SURFACE);
         mBanner.setVisibility(View.GONE);
-        main.addView(mBanner, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chat.addView(mBanner, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         FrameLayout body = new FrameLayout(this);
         mList = new RecyclerView(this);
@@ -1422,7 +1722,7 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         mSignIn = buildSignIn();
         mSignIn.setVisibility(View.GONE);
         body.addView(mSignIn, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        main.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        chat.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         LinearLayout status = Ui.row(this);
         status.setPadding(dp(16), dp(6), dp(10), dp(6));
@@ -1442,45 +1742,9 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         Ui.margins(mStatusText, dp(10), 0, dp(8), 0);
         Ui.margins(mStatusTime, 0, 0, dp(10), 0);
         mStatusBar = status;
-        main.addView(status, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chat.addView(status, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = Ui.row(this);
-        chips.setPadding(dp(12), dp(4), dp(12), dp(2));
-        mChipModel = chip(chips, v -> pickModel());
-        mChipEffort = chip(chips, v -> pickEffort());
-        mChipMode = chip(chips, v -> pickMode());
-        mChipFolder = chip(chips, v -> pickFolder());
-        chipScroll.addView(chips);
-        main.addView(chipScroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-        LinearLayout composer = Ui.row(this);
-        composer.setGravity(Gravity.BOTTOM);
-        composer.setPadding(dp(12), dp(6), dp(12), dp(10));
-        mInput = new EditText(this);
-        mInput.setTextColor(Ui.TEXT);
-        mInput.setHintTextColor(Ui.FAINT);
-        mInput.setTextSize(16);
-        mInput.setMaxLines(6);
-        mInput.setMinHeight(dp(44));
-        mInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        mInput.setBackground(Ui.round(this, Ui.SURFACE, 22, Ui.BORDER));
-        mInput.setPadding(dp(16), dp(10), dp(16), dp(10));
-        mInput.addTextChangedListener(new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { updateWorking(); }
-        });
-        mSend = Ui.text(this, 20, 0xFF000000);
-        mSend.setGravity(Gravity.CENTER);
-        mSend.setTypeface(Typeface.DEFAULT_BOLD);
-        mSend.setBackground(Ui.ripple(this, Ui.ACCENT, 22, 0));
-        mSend.setOnClickListener(v -> send());
-        composer.addView(mInput, Ui.weight());
-        composer.addView(mSend, new LinearLayout.LayoutParams(dp(44), dp(44)));
-        Ui.margins(mSend, dp(8), 0, 0, 0);
-        main.addView(composer, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        chat.addView(buildComposer(), Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         mDrawer.addView(main, new DrawerLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         DrawerLayout.LayoutParams dl = new DrawerLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.MATCH_PARENT);
@@ -1498,17 +1762,83 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         return mDrawer;
     }
 
+    /** The input in a rounded box; under it the chips, the mic and send, or the dictation row. */
+    private View buildComposer() {
+        LinearLayout outer = Ui.column(this);
+        outer.setPadding(dp(10), dp(4), dp(10), dp(10));
+        LinearLayout box = Ui.column(this);
+        box.setBackground(Ui.round(this, Ui.SURFACE, 22, Ui.BORDER));
+        outer.addView(box, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        mInput = new EditText(this);
+        mInput.setTextColor(Ui.TEXT);
+        mInput.setHintTextColor(Ui.FAINT);
+        mInput.setTextSize(16);
+        mInput.setMaxLines(6);
+        mInput.setMinHeight(dp(40));
+        mInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        mInput.setBackground(null);
+        mInput.setPadding(dp(16), dp(12), dp(16), dp(4));
+        mInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) { updateWorking(); }
+        });
+        box.addView(mInput, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout tools = Ui.row(this);
+        tools.setPadding(dp(8), dp(2), dp(8), dp(8));
+        HorizontalScrollView chipScroll = new HorizontalScrollView(this);
+        chipScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = Ui.row(this);
+        mChipModel = chip(chips, v -> pickModel());
+        mChipMode = chip(chips, v -> pickMode());
+        mChipFolder = chip(chips, v -> pickFolder());
+        chipScroll.addView(chips);
+        tools.addView(chipScroll, Ui.weight());
+        mMic = new MicView(this);
+        mMic.setContentDescription("Dictate");
+        mMic.setBackground(Ui.ripple(this, Ui.SURFACE, 18, 0));
+        mMic.setOnClickListener(v -> startDictation());
+        tools.addView(mMic, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        Ui.margins(mMic, dp(6), 0, dp(6), 0);
+        mSend = Ui.text(this, 18, 0xFF000000);
+        mSend.setGravity(Gravity.CENTER);
+        mSend.setTypeface(Typeface.DEFAULT_BOLD);
+        mSend.setBackground(Ui.ripple(this, Ui.ACCENT, 18, 0));
+        mSend.setOnClickListener(v -> send());
+        tools.addView(mSend, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        mComposerTools = tools;
+        box.addView(tools, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout dict = Ui.row(this);
+        dict.setPadding(dp(14), dp(2), dp(8), dp(8));
+        mWave = new WaveView(this);
+        dict.addView(mWave, new LinearLayout.LayoutParams(0, dp(32), 1f));
+        TextView cancel = roundButton("✕", Ui.SURFACE2, Ui.TEXT, "Cancel dictation");
+        cancel.setOnClickListener(v -> stopDictation(false));
+        TextView done = roundButton("✓", Ui.ACCENT, 0xFF000000, "Done");
+        done.setOnClickListener(v -> finishDictation());
+        dict.addView(cancel, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        dict.addView(done, new LinearLayout.LayoutParams(dp(36), dp(36)));
+        Ui.margins(cancel, dp(10), 0, dp(6), 0);
+        dict.setVisibility(View.GONE);
+        mDictTools = dict;
+        box.addView(dict, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return outer;
+    }
+
     private View buildDrawer() {
         LinearLayout d = Ui.column(this);
         d.setBackgroundColor(Ui.SURFACE);
         d.setClickable(true);
-        TextView head = Ui.text(this, 18, Ui.TEXT);
+        TextView head = Ui.text(this, 20, Ui.TEXT);
         head.setTypeface(Typeface.DEFAULT_BOLD);
-        head.setText("Codex Lab");
+        head.setText(APP_NAME);
         head.setPadding(dp(16), dp(18), dp(16), dp(10));
         d.addView(head);
         d.addView(drawerItem("New chat", v -> { mDrawer.closeDrawer(Gravity.START); newChat(); }));
-        d.addView(drawerItem("Terminal", v -> { mDrawer.closeDrawer(Gravity.START); openTerminal(); }));
+        d.addView(drawerItem("Terminal", v -> showTab(true, true)));
         d.addView(divider());
         TextView recent = Ui.text(this, 12, Ui.FAINT);
         recent.setText("CHATS");
@@ -1523,12 +1853,18 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         mUsage = Ui.text(this, 12, Ui.MUTED);
         mUsage.setPadding(dp(16), dp(10), dp(16), dp(4));
         d.addView(mUsage);
-        LinearLayout row = Ui.row(this);
-        row.setPadding(dp(8), dp(4), dp(8), dp(12));
+        // Equal widths so a large font can't push a button off the edge, and the navigation bar's
+        // height under it when the window draws behind it.
+        final LinearLayout row = Ui.row(this);
+        row.setPadding(dp(12), dp(6), dp(12), dp(16));
         row.addView(smallAction("Log", v -> showLog()));
         row.addView(smallAction("Restart", v -> restartCodex()));
         row.addView(smallAction("Sign out", v -> signOut()));
-        d.addView(row);
+        d.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        d.setOnApplyWindowInsetsListener((v, insets) -> {
+            row.setPadding(dp(12), dp(6), dp(12), dp(16) + insets.getSystemWindowInsetBottom());
+            return insets;
+        });
         return d;
     }
 
@@ -1543,9 +1879,9 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         TextView s = Ui.text(this, 14, Ui.MUTED);
         s.setGravity(Gravity.CENTER);
         s.setLineSpacing(0, 1.3f);
-        s.setText("Codex works inside this app's own Linux world. Open the terminal with >_ to install anything with pkg, or to run codex there; chats from both show up in the list.");
-        TextView open = Ui.button(this, "Open terminal", false);
-        open.setOnClickListener(v -> openTerminal());
+        s.setText("Codex works in the same Linux world as the Terminal tab. Install anything there with pkg; Codex sees it, and chats started with codex in the terminal show up in the list.");
+        TextView open = Ui.button(this, "Open the terminal", false);
+        open.setOnClickListener(v -> showTab(true, true));
         c.addView(t);
         c.addView(s);
         c.addView(open);
@@ -1585,6 +1921,25 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         return c;
     }
 
+    private TextView tab(String label) {
+        TextView t = Ui.text(this, 13, Ui.MUTED);
+        t.setText(label);
+        t.setSingleLine(true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(12), dp(6), dp(12), dp(6));
+        return t;
+    }
+
+    private TextView roundButton(String glyph, int fill, int color, String description) {
+        TextView t = Ui.text(this, 16, color);
+        t.setText(glyph);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setContentDescription(description);
+        t.setBackground(Ui.ripple(this, fill, 18, 0));
+        return t;
+    }
+
     private TextView icon(String glyph, String description) {
         TextView t = Ui.text(this, 20, Ui.TEXT);
         t.setText(glyph);
@@ -1595,11 +1950,16 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         return t;
     }
 
+    /** The small chips inside the composer box. */
     private TextView chip(LinearLayout parent, View.OnClickListener l) {
-        TextView c = Ui.chip(this, "");
+        TextView c = Ui.text(this, 12, Ui.MUTED);
+        c.setSingleLine(true);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(10), dp(7), dp(10), dp(7));
+        c.setBackground(Ui.ripple(this, Ui.SURFACE2, 13, 0));
         c.setOnClickListener(l);
         parent.addView(c);
-        Ui.margins(c, 0, 0, dp(8), 0);
+        Ui.margins(c, 0, 0, dp(6), 0);
         return c;
     }
 
@@ -1614,9 +1974,11 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
 
     private View smallAction(String label, View.OnClickListener l) {
         TextView t = Ui.chip(this, label);
+        t.setGravity(Gravity.CENTER);
+        t.setEllipsize(TextUtils.TruncateAt.END);
         t.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(dp(8), dp(6), 0, 0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(4), 0, dp(4), 0);
         t.setLayoutParams(lp);
         return t;
     }
@@ -1628,8 +1990,345 @@ public abstract class CodexChatActivity extends Activity implements CodexClient.
         return v;
     }
 
-    private AlertDialog.Builder dialog() {
-        return new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert);
+    // ------------------------------------------------------------------ sheets
+
+    /** A bottom sheet in the app's own colours, instead of the platform's gray alert boxes. */
+    private Dialog sheet(View content) {
+        Dialog d = new Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar);
+        d.setContentView(content);
+        d.setCanceledOnTouchOutside(true);
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(0));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+            w.setDimAmount(0.55f);
+            w.setWindowAnimations(android.R.style.Animation_InputMethod);
+            w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
+        return d;
+    }
+
+    private LinearLayout sheetBody(String title, String message) {
+        LinearLayout c = Ui.column(this);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Ui.SURFACE);
+        float r = dp(18);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        c.setBackground(bg);
+        c.setPadding(0, dp(8), 0, dp(12));
+        View grip = new View(this);
+        grip.setBackground(Ui.round(this, Ui.FAINT, 2, 0));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(dp(36), dp(4));
+        gl.gravity = Gravity.CENTER_HORIZONTAL;
+        gl.bottomMargin = dp(8);
+        c.addView(grip, gl);
+        if (title != null) {
+            TextView t = Ui.text(this, 17, Ui.TEXT);
+            t.setTypeface(Typeface.DEFAULT_BOLD);
+            t.setText(title);
+            t.setPadding(dp(20), dp(6), dp(20), message == null ? dp(10) : dp(6));
+            c.addView(t);
+        }
+        if (message != null) {
+            TextView m = Ui.text(this, 14, Ui.MUTED);
+            m.setText(message);
+            m.setLineSpacing(0, 1.25f);
+            m.setPadding(dp(20), 0, dp(20), dp(12));
+            c.addView(m);
+        }
+        return c;
+    }
+
+    private void sheetSection(LinearLayout parent, String label) {
+        TextView t = Ui.text(this, 11, Ui.FAINT);
+        t.setText(label);
+        t.setLetterSpacing(0.1f);
+        t.setPadding(dp(20), dp(14), dp(20), dp(6));
+        parent.addView(t);
+    }
+
+    private void sheetRow(LinearLayout parent, String label, String hint, boolean selected, boolean warn, View.OnClickListener l) {
+        LinearLayout row = Ui.row(this);
+        row.setPadding(dp(20), dp(11), dp(16), dp(11));
+        row.setBackground(Ui.ripple(this, selected ? Ui.SURFACE2 : Ui.SURFACE, 0, 0));
+        LinearLayout col = Ui.column(this);
+        TextView t = Ui.text(this, 15, warn ? Ui.AMBER : Ui.TEXT);
+        t.setText(label);
+        if (selected) t.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(t);
+        if (hint != null && !hint.isEmpty()) {
+            TextView h = Ui.text(this, 12, Ui.MUTED);
+            h.setText(hint);
+            col.addView(h);
+            Ui.margins(h, 0, dp(3), 0, 0);
+        }
+        row.addView(col, Ui.weight());
+        TextView check = Ui.text(this, 16, Ui.TEXT);
+        check.setText(selected ? "✓" : "");
+        row.addView(check);
+        Ui.margins(check, dp(12), 0, 0, 0);
+        row.setOnClickListener(l);
+        parent.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** A sheet with an optional message and view, a primary button and Cancel (or another action). */
+    private Dialog panel(String title, String message, View extra, String primaryLabel, final Runnable primary,
+                         String otherLabel, final Runnable other) {
+        LinearLayout root = sheetBody(title, message);
+        if (extra != null) {
+            LinearLayout.LayoutParams lp = extra.getLayoutParams() instanceof LinearLayout.LayoutParams
+                ? (LinearLayout.LayoutParams) extra.getLayoutParams()
+                : Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.setMargins(dp(20), 0, dp(20), dp(4));
+            root.addView(extra, lp);
+        }
+        LinearLayout buttons = Ui.row(this);
+        buttons.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        buttons.setPadding(dp(20), dp(12), dp(20), dp(6));
+        final Dialog d = sheet(root);
+        TextView second = Ui.button(this, otherLabel == null ? "Cancel" : otherLabel, false);
+        second.setOnClickListener(v -> { d.dismiss(); if (other != null) other.run(); });
+        TextView first = Ui.button(this, primaryLabel, true);
+        first.setOnClickListener(v -> { d.dismiss(); if (primary != null) primary.run(); });
+        buttons.addView(second);
+        buttons.addView(first);
+        Ui.margins(first, dp(10), 0, 0, 0);
+        root.addView(buttons, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (extra instanceof EditText) {
+            Window w = d.getWindow();
+            if (w != null) w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
+            extra.requestFocus();
+        }
+        return d;
+    }
+
+    private EditText field(String hint, boolean secret) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setHint(hint);
+        e.setTextColor(Ui.TEXT);
+        e.setHintTextColor(Ui.FAINT);
+        e.setTextSize(15);
+        e.setBackground(Ui.round(this, Ui.SURFACE2, 10, Ui.BORDER));
+        e.setPadding(dp(12), dp(10), dp(12), dp(10));
+        e.setInputType(secret ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_CLASS_TEXT);
+        return e;
+    }
+
+    // ------------------------------------------------------------------ dictation
+
+    private boolean mDictStopping;
+    private final Runnable mDictGiveUp = () -> stopDictation(true);
+
+    private void startDictation() {
+        if (mListening) return;
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { toast("This phone has no speech recognition service"); return; }
+        mDictBase = mInput.getText().toString();
+        mDictDone = "";
+        mListening = true;
+        mDictStopping = false;
+        mComposerTools.setVisibility(View.GONE);
+        mDictTools.setVisibility(View.VISIBLE);
+        mWave.reset();
+        listen();
+    }
+
+    private void listen() {
+        if (!mListening) return;
+        if (mRecognizer == null) {
+            mRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            mRecognizer.setRecognitionListener(mDictListener);
+        }
+        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        i.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, getPackageName());
+        try {
+            mRecognizer.startListening(i);
+        } catch (Exception e) {
+            toast("Could not start dictation");
+            stopDictation(true);
+        }
+    }
+
+    /** The recognizer ends after a pause; keep going until the user taps a button. */
+    private void relisten() {
+        mMain.postDelayed(() -> { if (mListening && !mDictStopping) listen(); }, 200);
+    }
+
+    /** ✓: let the recognizer deliver what it has, then stop. */
+    private void finishDictation() {
+        if (!mListening) return;
+        mDictStopping = true;
+        try { if (mRecognizer != null) mRecognizer.stopListening(); } catch (Exception ignored) {}
+        mMain.postDelayed(mDictGiveUp, 2500);
+    }
+
+    /** Ends dictation now. With {@code keep}, what was heard stays in the box; otherwise it is undone. */
+    private void stopDictation(boolean keep) {
+        mMain.removeCallbacks(mDictGiveUp);
+        if (mRecognizer != null) {
+            try { mRecognizer.cancel(); } catch (Exception ignored) {}
+            try { mRecognizer.destroy(); } catch (Exception ignored) {}
+            mRecognizer = null;
+        }
+        if (!mListening) return;
+        mListening = false;
+        mDictStopping = false;
+        if (!keep) setInput(mDictBase);
+        mDictTools.setVisibility(View.GONE);
+        mComposerTools.setVisibility(View.VISIBLE);
+    }
+
+    private void showDictation(String partial) {
+        setInput(joinWords(joinWords(mDictBase, mDictDone), partial));
+    }
+
+    private void setInput(String s) {
+        mInput.setText(s);
+        mInput.setSelection(s.length());
+    }
+
+    private static String joinWords(String a, String b) {
+        if (b == null || b.isEmpty()) return a;
+        if (a.isEmpty()) return b;
+        return Character.isWhitespace(a.charAt(a.length() - 1)) ? a + b : a + " " + b;
+    }
+
+    private static String firstResult(Bundle b) {
+        ArrayList<String> r = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+        return r == null || r.isEmpty() ? "" : r.get(0);
+    }
+
+    private final RecognitionListener mDictListener = new RecognitionListener() {
+        @Override public void onReadyForSpeech(Bundle params) {}
+        @Override public void onBeginningOfSpeech() {}
+        @Override public void onBufferReceived(byte[] buffer) {}
+        @Override public void onEndOfSpeech() {}
+        @Override public void onEvent(int eventType, Bundle params) {}
+
+        @Override
+        public void onRmsChanged(float rms) {
+            if (mWave != null) mWave.add(Math.max(0f, Math.min(1f, (rms + 2f) / 12f)));
+        }
+
+        @Override
+        public void onPartialResults(Bundle b) {
+            if (mListening) showDictation(firstResult(b));
+        }
+
+        @Override
+        public void onResults(Bundle b) {
+            if (!mListening) return;
+            mDictDone = joinWords(mDictDone, firstResult(b));
+            showDictation("");
+            if (mDictStopping) stopDictation(true);
+            else relisten();
+        }
+
+        @Override
+        public void onError(int error) {
+            if (!mListening) return;
+            if (mDictStopping) { stopDictation(true); return; }
+            switch (error) {
+                case SpeechRecognizer.ERROR_NO_MATCH:
+                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
+                case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                    relisten();
+                    return;
+                case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS:
+                    toast("Dictation needs the microphone permission");
+                    break;
+                case SpeechRecognizer.ERROR_NETWORK:
+                case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
+                    toast("Dictation needs a network connection");
+                    break;
+                default:
+                    toast("Dictation stopped (error " + error + ")");
+            }
+            stopDictation(true);
+        }
+    };
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQ_MIC) return;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) startDictation();
+        else toast("Dictation needs the microphone permission");
+    }
+
+    /** Level bars, newest on the right. */
+    static final class WaveView extends View {
+        private final float[] mLevels = new float[96];
+        private int mHead;
+        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF mRect = new RectF();
+
+        WaveView(Context c) {
+            super(c);
+            mPaint.setColor(Ui.TEXT);
+        }
+
+        void reset() {
+            Arrays.fill(mLevels, 0f);
+            mHead = 0;
+            invalidate();
+        }
+
+        void add(float v) {
+            mLevels[mHead] = v;
+            mHead = (mHead + 1) % mLevels.length;
+            invalidate();
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float w = getWidth(), h = getHeight();
+            float d = getResources().getDisplayMetrics().density;
+            float bar = 3 * d, gap = 2.5f * d, min = 2 * d;
+            int n = Math.min(mLevels.length, (int) ((w + gap) / (bar + gap)));
+            int len = mLevels.length;
+            for (int i = 0; i < n; i++) {
+                float v = mLevels[(mHead - n + i + 2 * len) % len];
+                float bh = Math.max(min, v * h);
+                float x = w - (n - i) * (bar + gap) + gap;
+                mRect.set(x, (h - bh) / 2, x + bar, (h + bh) / 2);
+                c.drawRoundRect(mRect, bar / 2, bar / 2, mPaint);
+            }
+        }
+    }
+
+    /** A microphone drawn in place, so it is not an emoji. */
+    static final class MicView extends View {
+        private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF mRect = new RectF();
+
+        MicView(Context c) {
+            super(c);
+            mPaint.setColor(Ui.TEXT);
+            mPaint.setStrokeCap(Paint.Cap.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas c) {
+            float d = getResources().getDisplayMetrics().density;
+            float cx = getWidth() / 2f, cy = getHeight() / 2f;
+            mPaint.setStyle(Paint.Style.FILL);
+            mRect.set(cx - 3.5f * d, cy - 8.5f * d, cx + 3.5f * d, cy + 2f * d);
+            c.drawRoundRect(mRect, 3.5f * d, 3.5f * d, mPaint);
+            mPaint.setStyle(Paint.Style.STROKE);
+            mPaint.setStrokeWidth(1.8f * d);
+            mRect.set(cx - 6.5f * d, cy - 6f * d, cx + 6.5f * d, cy + 5f * d);
+            c.drawArc(mRect, 0, 180, false, mPaint);
+            c.drawLine(cx, cy + 5f * d, cx, cy + 8.5f * d, mPaint);
+        }
     }
 
     // ------------------------------------------------------------------ helpers

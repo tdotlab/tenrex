@@ -9,7 +9,12 @@ something, add it under "Next build". Listing it here changes no build: `bootstr
 T's picture (2026-11-28): one app that is both the terminal and a graphical front end for
 Codex, not just a renamed Termux with Codex preinstalled. T is also interested in the Android
 development itself. Built 2026-11-28 as the 0.3 APKs: a native chat over `codex app-server`
-beside the full terminal (README, The app). Not yet run on a phone.
+beside the full terminal (README, The app). 0.3 ran on T's S25; 0.4 (2026-11-29) merges
+the two into one activity with Chat and Terminal tabs.
+
+Names T has given (2026-11-29): the app is **Abrax** for now (launcher label from 0.4; the
+package stays `com.cdxlab` so it upgrades in place). **Lemux** is reserved for the future
+Hermes app, which stays out of this APK.
 
 ## Next build
 

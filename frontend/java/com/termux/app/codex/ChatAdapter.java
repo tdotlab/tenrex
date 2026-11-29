@@ -193,6 +193,15 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         @Override public void bind(final ChatItem item) {
             boolean live = item.running();
             String summary = item.text.toString().trim();
+            // A finished reasoning item with no summary says nothing; it takes no space.
+            boolean hide = !live && summary.isEmpty();
+            ViewGroup.LayoutParams lp = itemView.getLayoutParams();
+            if (lp != null) {
+                lp.height = hide ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
+                itemView.setLayoutParams(lp);
+            }
+            itemView.setVisibility(hide ? View.GONE : View.VISIBLE);
+            if (hide) return;
             String label = live ? "Thinking" : item.durationMs >= 0 ? "Thought for " + Ui.duration(item.durationMs) : "Thought";
             head.setText(label + (summary.isEmpty() ? "" : item.expanded ? "  ▾" : "  ▸"));
             if (summary.isEmpty()) {
@@ -313,10 +322,22 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 JSONObject c = ch.optJSONObject(i);
                 if (c == null) continue;
                 String diff = c.optString("diff", "");
+                // For a new or deleted file the "diff" is the whole content, without +/- marks.
+                final String kind = changeKind(c);
+                final boolean whole = "add".equals(kind) || "delete".equals(kind);
                 int add = 0, del = 0;
-                for (String line : diff.split("\n")) {
-                    if (line.startsWith("+") && !line.startsWith("+++")) add++;
-                    else if (line.startsWith("-") && !line.startsWith("---")) del++;
+                if (whole) {
+                    int lines = 0;
+                    if (!diff.isEmpty()) {
+                        for (int k = 0; k < diff.length(); k++) if (diff.charAt(k) == '\n') lines++;
+                        if (!diff.endsWith("\n")) lines++;
+                    }
+                    if ("add".equals(kind)) add = lines; else del = lines;
+                } else {
+                    for (String line : diff.split("\n")) {
+                        if (line.startsWith("+") && !line.startsWith("+++")) add++;
+                        else if (line.startsWith("-") && !line.startsWith("---")) del++;
+                    }
                 }
                 if (sb.length() > 0) sb.append('\n');
                 sb.append(Ui.shortPath(c.optString("path"))).append("  ");
@@ -326,13 +347,20 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 if (item.expanded && !diff.isEmpty()) {
                     sb.append("\n");
                     for (String line : diff.split("\n")) {
-                        int color = line.startsWith("+") ? Ui.GREEN : line.startsWith("-") ? Ui.RED : line.startsWith("@@") ? Ui.FAINT : Ui.MUTED;
+                        int color = whole ? ("add".equals(kind) ? Ui.GREEN : Ui.RED) : line.startsWith("+") ? Ui.GREEN : line.startsWith("-") ? Ui.RED : line.startsWith("@@") ? Ui.FAINT : Ui.MUTED;
                         appendColored(sb, line + "\n", color);
                     }
                 }
             }
             body.setText(sb);
         }
+    }
+
+    /** "add", "delete" or "update": the kind is a string or an object with a type. */
+    private static String changeKind(JSONObject change) {
+        Object k = change.opt("kind");
+        if (k instanceof JSONObject) return ((JSONObject) k).optString("type");
+        return k == null ? "" : String.valueOf(k);
     }
 
     private static void appendColored(SpannableStringBuilder sb, String s, int color) {
@@ -386,7 +414,9 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         @Override public void bind(ChatItem item) {
             ref[0] = item;
-            line.setTextColor(item.error ? Ui.RED : Ui.MUTED);
+            boolean warning = "warning".equals(item.status);
+            line.setTextColor(item.error ? Ui.RED : warning ? Ui.FAINT : Ui.MUTED);
+            line.setTextSize(warning ? 12 : 14);
             line.setText(item.title == null ? item.text : (item.text.length() == 0 ? item.title : item.title + ": " + item.text));
         }
     }

@@ -8,25 +8,27 @@ Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clon
 
 ## Status
 
-2026-11-28. Two launcher entries from one APK: "Codex Lab" (the chat front end) and "Lab
-Terminal" (the full Termux terminal, same prefix and home). Built and checked with `aapt` and
-`unzip`; not yet installed on a phone. The protocol it speaks was checked live against
-`codex app-server` on the A10e (`frontend/tools/probe-app-server.py`); the app itself has not
-run. APKs and bootstraps are not in Git.
+2026-11-29. The app is called Abrax (T's pick, for now). 0.4 is one launcher entry with Chat
+and Terminal tabs in a single activity, built and checked with `aapt` (one launcher activity,
+label, `RECORD_AUDIO`, version); not yet installed. 0.3 (two launcher entries, "Codex Lab" and
+"Lab Terminal") ran on T's S25 and its screen recordings drove 0.4. APKs and bootstraps are
+not in Git.
 
 | File | Version | Codex inside | APK SHA-256 |
 | --- | --- | --- | --- |
+| `codexlab-0.4-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.4` (118004) | Termux's 0.172.0 | `d80d95d8...4eec9e` |
+| `codexlab-0.4-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.4` (118004) | ours, 0.174.0-alpha.9 | `43117798...962f82` |
 | `codexlab-0.3-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.3` (118003) | Termux's 0.172.0 | `240d1658...efff18` |
 | `codexlab-0.3-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.3` (118003) | ours, 0.174.0-alpha.9 | `1481d4a4...6e5fbc` |
 | `codexlab-arm64-debug.apk` | 0.118.0 (118) | none | `65451780...d0bc2` |
 | `codexlab-armv7-debug.apk` | 0.118.0 (118) | none | `3150c19a...f257ed` |
 
 The two older APKs are the terminal-only builds T installed on 2026-11-28 (on the S25,
-proot-distro Debian with Hermes runs inside the arm64 one). All four use Termux's public test
-key, so 0.3 installs over them and keeps the prefix. The armv7 Codex is the published
+proot-distro Debian with Hermes runs inside the arm64 one). All of them use Termux's public test
+key, so each newer one installs over the older ones and keeps the prefix. The armv7 Codex is the published
 0.174.0-alpha.9 build: none of the four unreleased patches below are in it.
 
-Bootstraps: `bootstrap-aarch64.zip` `98476298...3e1a74`, `bootstrap-arm.zip`
+Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
 `0b9e65d2...41f3`.
 
 ## The app
@@ -34,7 +36,12 @@ Bootstraps: `bootstrap-aarch64.zip` `98476298...3e1a74`, `bootstrap-arm.zip`
 `frontend/` is compiled into `termux-app` by `build-app.sh`. It is written against
 `com.termux` names and renamed with the rest of the tree.
 
-- `CodexActivity` (launcher "Codex Lab") extends `codex/CodexChatActivity`. First launch runs
+- There is one activity. `frontend/patch-termux.py` makes Termux's own `TermuxActivity`
+  extend `codex/CodexChatActivity`, which moves the terminal into a stack under a shared
+  header with a Chat | Terminal pill. The chat tab hides the terminal; the terminal tab hides
+  the chat and locks the chat drawer, and the left button opens Termux's session drawer
+  instead. The last tab is remembered. Back closes drawers and dictation first, then leaves
+  the app (it never finishes the activity, so the terminal sessions survive). First launch runs
   Termux's bootstrap install, then `CodexOverlay` copies `assets/cdxlab/prefix/` into the
   prefix (Codex, `codex-code-mode-host`, the apt hook). It repeats after every APK update, so
   upgrading the app upgrades Codex even though the bootstrap is never extracted twice.
@@ -43,10 +50,13 @@ Bootstraps: `bootstrap-aarch64.zip` `98476298...3e1a74`, `bootstrap-arm.zip`
 - The chat: thread list and new chat in a drawer, live streaming of messages, reasoning
   summaries, commands with output, file changes and plans; steer while a turn runs, stop;
   approval cards built from the server's own `availableDecisions`; model, effort, approval
-  mode and folder pickers; sign-in by browser, device code or API key; rate limits and
+  mode and folder pickers as bottom sheets (model and reasoning in one sheet, a folder
+  browser with recent folders and New folder); dictation from the composer's mic
+  (Android's `SpeechRecognizer`, restarted between pauses, with a level meter, ✕ to discard
+  and ✓ to keep); sign-in by browser, device code or API key; rate limits and
   context left. Server warnings show once each.
-- The Terminal entry opens the ordinary Termux activity. Everything installed there is
-  visible to Codex and the reverse.
+- The Terminal tab is the ordinary Termux terminal. Everything installed there is visible to
+  Codex and the reverse.
 - `pkg install` works: `prefix/etc/apt/apt.conf.d/99cdxlab-retarget` runs
   `libexec/cdxlab/retarget.py --apt-hook` on every `.deb` before dpkg unpacks it, rewriting
   `com.termux` to `com.cdxlab` at the same length. Tested in the builder on Termux's `tree`
@@ -72,7 +82,7 @@ VERSION=0.4 bash build-both.sh           # both bootstraps, then both APKs
 
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
-existing file. `LAB_VERSION` (default 0.3) sets `versionName` `0.118.0+lab.<v>` and a rising
+existing file. `LAB_VERSION` (default 0.4) sets `versionName` `0.118.0+lab.<v>` and a rising
 `versionCode`. Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
 
 `payload/` (gitignored) holds the four binaries, stripped and already rewritten for
@@ -108,8 +118,9 @@ produced the previous APK.
 
 ## Remaining
 
-First run on the phones (T installs). Things to watch: first-launch overlay time on the A10e,
-the sign-in flow, approvals, and `pkg install` through the hook.
+0.4 on the phones (T installs). Things to watch: the tab switch and Back, dictation (Google's
+recognizer may beep each time it restarts between pauses), first-launch overlay time on the
+A10e, and `pkg install` through the hook.
 
 Not done: the four unreleased patches and NEON in the armv7 Codex (one phone-target compile,
 on T's word); durations come from the phone's clock rather than the server's

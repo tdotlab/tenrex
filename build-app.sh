@@ -6,7 +6,7 @@ set -euo pipefail
 
 PKG=com.cdxlab
 LEAF=${PKG#com.}
-NAME="Codex Lab"
+NAME="Abrax"
 ARCH=${ARCH:-aarch64}
 case $ARCH in
     aarch64) ABI=arm64-v8a ;;
@@ -37,19 +37,21 @@ git clean -qfd
 mods="app terminal-emulator terminal-view termux-shared"
 
 # Our own version on top of upstream 0.118.0, so an upgrade shows in app info and versionCode
-# keeps rising. LAB_VERSION is major.minor, e.g. 0.3 -> 0.118.0+lab.0.3, code 118003.
-LAB_VERSION=${LAB_VERSION:-0.3}
+# keeps rising. LAB_VERSION is major.minor, e.g. 0.4 -> 0.118.0+lab.0.4, code 118004.
+LAB_VERSION=${LAB_VERSION:-0.4}
 lab_code=$((118000 + ${LAB_VERSION%%.*} * 100 + ${LAB_VERSION#*.}))
 sed -i -E "s/versionCode 118$/versionCode $lab_code/; s/versionName \"0.118.0\"/versionName \"0.118.0+lab.$LAB_VERSION\"/" app/build.gradle
 grep -q "versionCode $lab_code" app/build.gradle
 
-# The chat front end, written against com.termux names and renamed with the rest below,
-# with its own launcher entry. run-app.sh copies frontend/ and payload/ in.
+# The chat front end, written against com.termux names and renamed with the rest below.
+# It lives in TermuxActivity itself (patch-termux.py): one launcher entry, Chat and Terminal
+# tabs. run-app.sh copies frontend/ and payload/ in.
 FRONT=/home/builder/cdxlab-frontend
 PAYLOAD=/home/builder/cdxlab-payload
 cp -r "$FRONT/java/." app/src/main/java/
+python3 "$FRONT/patch-termux.py" app/src/main/java/com/termux/app/TermuxActivity.java
 python3 "$FRONT/patch-manifest.py" app/src/main/AndroidManifest.xml
-grep -q 'android:label="Lab Terminal"' app/src/main/AndroidManifest.xml
+grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml
 
 # com.termux:termux-am-library and its com.termux.am classes are a third-party
 # dependency; renaming them would break the build.

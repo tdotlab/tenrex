@@ -9,7 +9,7 @@ NAME=cdxlab-builder
 VERSION=${VERSION:?set VERSION, e.g. VERSION=0.2}
 
 fetch() { # arch label
-    ARCH=$1 OUT="codexlab-$VERSION-$2.apk" bash "$HERE/run-app.sh"
+    ARCH=$1 OUT="codexlab-$VERSION-$2.apk" LAB_VERSION=$VERSION bash "$HERE/run-app.sh"
     docker cp "$NAME:/home/builder/termux-packages/bootstrap-$1.zip" "$HERE/bootstrap-$1.zip"
 }
 

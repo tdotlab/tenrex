@@ -100,7 +100,7 @@ public final class CodexClient {
         JSONObject params = new JSONObject();
         try {
             params.put("clientInfo", new JSONObject()
-                .put("name", "codex_lab").put("title", "Codex Lab").put("version", version));
+                .put("name", "abrax").put("title", "Abrax").put("version", version));
             params.put("capabilities", new JSONObject()
                 .put("experimentalApi", true).put("requestAttestation", false));
         } catch (JSONException ignored) {}
