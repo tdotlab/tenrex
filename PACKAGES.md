@@ -23,13 +23,22 @@ Hermes app, which stays out of this APK.
 | OpenSSH (`openssh`) | yes | yes | Not in either APK. Main Termux already uses port 8022, so ours needs another default. |
 | QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
 
-Features T has asked for (2026-11-29, not urgent): run Codex's commands from the chat (read as
-slash commands such as `/compact` and `/review`; today the chat sends them to the model as
-text, so each needs wiring to its `app-server` call).
+### Fixes and features waiting for the next version
 
-Also from T (2026-11-29): Codex in the chat should be able to search past sessions. Asked
-"You cant search sessions?", Terra said it had no tool for that. The sessions are files under
-`~/.codex/sessions`; nothing tells the model to look there.
+Collect them here; build only when T asks for a version (T, 2026-11-29: not one per bug).
+
+- `thread not found` on every send after `codex app-server` restarts under an open chat:
+  `afterSignedIn` resumes the thread only when the chat is empty (read in the code). Workaround:
+  tap +, reopen the chat from the drawer. Seen during a `pkg install` mirror test with Hermes
+  open in the terminal, which also closed; suspected, unconfirmed, Android's phantom process
+  killer (drawer, Log: `codex exited 137`).
+- After a dropped connection the half-written reply stays above the retried one, and every retry
+  adds a line. Cause of the drop (DNS lookup, T was in another app) unknown.
+- OpenSSH in the APK, `sshd` on another port such as 8023. Promised for 0.3, left out.
+- Codex's slash commands from the chat (`/compact`, `/review`); today they go to the model as
+  text.
+- Searching past chats: Codex says it has no tool. Tell it the sessions are in
+  `~/.codex/sessions`.
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 

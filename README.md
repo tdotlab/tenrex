@@ -152,17 +152,7 @@ only a fresh install shows it). Termux seams still showing: the terminal's long-
 (copy, paste, More), Termux's own settings screen (reached from ours), and its dialogs (max
 sessions and the like).
 
-Reported from the S25 (T, 2026-11-29), not fixed:
-
-- After the `codex app-server` process restarts under an open chat, every send fails with
-  `thread not found`: `afterSignedIn` resumes the thread only when the chat is empty (read in the
-  code). Workaround: tap +, then reopen the chat from the drawer. It happened during a `pkg
-  install` mirror test (ten checks at once) with Hermes open in the terminal, which also closed.
-  Suspected, unconfirmed: Android's phantom process killer (the drawer's Log would show
-  `codex exited 137`).
-- After a dropped connection (DNS lookup failed while T was in another app) Codex recovered, but
-  the chat kept the half-written reply above the new one and added a line per retry. Cause of the
-  drop unknown.
+Bugs and requests waiting for the next version: [PACKAGES.md](PACKAGES.md).
 
 Not done: the four unreleased patches and NEON in the armv7 Codex (one phone-target compile,
 on T's word); durations come from the phone's clock rather than the server's
