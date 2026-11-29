@@ -63,6 +63,12 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   upgrading the app upgrades Codex even though the bootstrap is never extracted twice.
 - `CodexClient` runs `codex app-server` as a child process in the Termux environment and
   speaks its JSON-RPC over stdio.
+- The code is in `frontend/java/com/termux/app/codex/`. `CodexChatActivity` holds the
+  lifecycle, tabs, header, threads, sending and routing of server events, and owns one object
+  for each other piece: `Transcript` (the rows; `ChatAdapter` draws them, `ChatItem` is one),
+  `Composer` (with `Dictation`), `ChatDrawer`, `ServerRequests` (approvals and questions),
+  `ModelChoice`, `ApprovalMode`, `WorkingFolder`, `SettingsSheet` and `SignInScreen`.
+  Shared parts are `Sheets` (bottom sheets and dialogs), `Ui`, `Json` and the small views.
 - The chat: thread list and new chat in a drawer, live streaming of messages, reasoning
   summaries, commands with output, file changes and plans; steer while a turn runs, stop;
   approval cards built from the server's own `availableDecisions`; model, effort, approval
