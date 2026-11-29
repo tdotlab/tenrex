@@ -16,6 +16,9 @@ Names T has given (2026-11-29): the app is **Abrax** for now (launcher label fro
 package stays `com.cdxlab` so it upgrades in place). **Lemux** is reserved for the future
 Hermes app, which stays out of this APK.
 
+Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
+`codex-armv7-source`. Checked that day: newest upstream tag `rust-v0.174.0-alpha.9`, our base.
+
 ## Next build
 
 | Item | arm64 | 32-bit ARM | Notes |
