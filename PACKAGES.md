@@ -17,9 +17,26 @@ Android, with command output views but no full terminal emulator (its README, 20
 
 | Item | arm64 | 32-bit ARM | Notes |
 | --- | --- | --- | --- |
-| OpenSSH (`openssh`) | yes | yes | Neither is built yet. Main Termux already uses port 8022, so ours needs another default. |
-| QEMU | yes | wanted | Not needed in the APK to use it: proot-distro Debian packages it, 32-bit ARM included ([trixie, 10.0](https://packages.debian.org/trixie/qemu-system-x86)); not yet tried on either phone. Building it into the app is straightforward only on arm64: Termux's recipes exclude `arm` and `i686`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). Emulated targets not chosen. |
-| Codex, with `codex-code-mode-host` | Termux's recipe | our build | The step after the app itself (README, Remaining). `termux-packages` has `packages/codex` (0.172.0 on 2026-11-28, excludes `arm` and `i686`), untried here; whether it ships the host is unchecked. |
+| Codex, with `codex-code-mode-host` | Termux's package | our build | Go-ahead from T, 2026-11-28. Not started; see Route below. |
+| OpenSSH (`openssh`) | yes | yes | Not in either APK. Main Termux already uses port 8022, so ours needs another default. |
+| QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
+
+## Route: repackage instead of compile (proposed, untested)
+
+`com.cdxlab` is the same length as `com.termux`, so rewriting the path inside an official
+Termux `.deb` should leave every offset intact. Checked on 2026-11-28 against Termux's
+aarch64 index:
+
+- `codex` 0.172.0 is a 92.6 MB download (361 MiB installed). Its dependencies (git, libc++,
+  openssl) are already in our bootstrap at the same versions. Termux's recipe builds and
+  installs `codex-code-mode-host` too.
+- OpenSSH needs 7 more packages, 2.3 MB.
+- Our four unreleased 32-bit patches are not in Termux's build.
+- Termux publishes no `codex` for `arm`. Our own 32-bit build is made for `com.termux` and
+  could be rewritten the same way (untested).
+
+Compiling Codex from source here is blocked: Docker's disk lives on `C:`, which had 3.1 GB
+free.
 
 ## In the current APKs
 
