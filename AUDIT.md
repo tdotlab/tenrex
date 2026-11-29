@@ -17,6 +17,11 @@ Stop.
 - Trusting makes them run. `node -e 0` alone takes about 0.6 s on this phone.
 - By code reading, disabling a hook does not silence the prompt: `hook_needs_review`
   (`tui/src/hooks_rpc.rs`) ignores `enabled`.
+- Turning the whole feature off empties the list (`hooks/src/registry.rs`, `list_hooks`).
+  Checked on the phone through `codex app-server`, `hooks/list`: 4 untrusted hooks as configured,
+  0 with `--disable hooks`. The TUI prompt itself was not run with the flag.
+- No Supermemory login was found on the phone (no key in the SSH environment, no
+  `credentials.json` under the home folder, four levels deep).
 
 ## Lag
 
