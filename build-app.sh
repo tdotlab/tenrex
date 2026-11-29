@@ -37,9 +37,11 @@ git clean -qfd
 mods="app terminal-emulator terminal-view termux-shared"
 
 # Our own version on top of upstream 0.118.0, so an upgrade shows in app info and versionCode
-# keeps rising. LAB_VERSION is major.minor, e.g. 0.4 -> 0.118.0+lab.0.4, code 118004.
-LAB_VERSION=${LAB_VERSION:-0.6}
-lab_code=$((118000 + ${LAB_VERSION%%.*} * 100 + ${LAB_VERSION#*.}))
+# keeps rising. LAB_VERSION is major.minor[.patch]: 0.6.1 -> 0.118.0+lab.0.6.1, code 1180601
+# (118000 + major*100 + minor until 0.6, so every 0.6.x and later is above those).
+LAB_VERSION=${LAB_VERSION:-0.6.1}
+IFS=. read -r v_major v_minor v_patch <<< "$LAB_VERSION"
+lab_code=$((1180000 + v_major * 10000 + v_minor * 100 + ${v_patch:-0}))
 sed -i -E "s/versionCode 118$/versionCode $lab_code/; s/versionName \"0.118.0\"/versionName \"0.118.0+lab.$LAB_VERSION\"/" app/build.gradle
 grep -q "versionCode $lab_code" app/build.gradle
 
@@ -49,6 +51,7 @@ grep -q "versionCode $lab_code" app/build.gradle
 FRONT=/home/builder/cdxlab-frontend
 PAYLOAD=/home/builder/cdxlab-payload
 cp -r "$FRONT/java/." app/src/main/java/
+cp -r "$FRONT/res/." app/src/main/res/   # the Abrax launcher icon
 python3 "$FRONT/patch-termux.py" .
 python3 "$FRONT/patch-manifest.py" app/src/main/AndroidManifest.xml
 grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml
