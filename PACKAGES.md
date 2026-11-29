@@ -38,7 +38,10 @@ Collect them here; build only when T asks for a version (T, 2026-11-29: not one 
 - Codex's slash commands from the chat (`/compact`, `/review`); today they go to the model as
   text.
 - Searching past chats: Codex says it has no tool. Tell it the sessions are in
-  `~/.codex/sessions`.
+  `~/.codex/sessions`. A third-party guide
+  (https://vshulcz.github.io/deja-vu/guide/codex-history.html) says Codex compresses rollouts to
+  `.jsonl.zst` after seven days, so search those too (`zstd` is in the bootstrap); not checked
+  on our versions.
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
