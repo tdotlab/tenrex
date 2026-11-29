@@ -35,6 +35,24 @@ public final class CodexOverlay {
     public static String home() { return TermuxConstants.TERMUX_HOME_DIR_PATH; }
     public static String codexPath() { return prefix() + "/bin/codex"; }
 
+    // Lines under 40 columns, so a phone at a large font does not wrap them.
+    static final String MOTD = "\nAbrax terminal.\n\nPackages, from Termux's repositories:\n"
+        + "  pkg search <query>\n  pkg install <package>\n  pkg upgrade\n\n";
+
+    /** Termux's welcome (links to termux.dev, its community, donations) becomes a short one of
+     *  ours. Checked on every start, since a termux-tools upgrade puts the stock one back; an
+     *  older text of ours is updated too. Anything else is left alone, and ~/.termux/motd.sh
+     *  overrides all of it. */
+    public static void quietMotd() {
+        File f = new File(prefix() + "/etc/motd");
+        String now = readText(f);
+        if (now == null || now.equals(MOTD.trim())) return;
+        if (!now.contains("termux.dev") && !now.startsWith("Abrax terminal.")) return;
+        try (OutputStream out = new FileOutputStream(f)) {
+            out.write(MOTD.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {}
+    }
+
     private static File stampFile() { return new File(prefix() + "/var/lib/cdxlab/overlay.stamp"); }
 
     static String stampFor(Context ctx) {

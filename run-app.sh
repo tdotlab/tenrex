@@ -30,7 +30,7 @@ else
         /home/builder/cdxlab-payload /home/builder/build-app.sh
     # Detached, so the build keeps going if this shell or session ends.
     docker exec "$NAME" rm -f /home/builder/app.exit
-    docker exec -d -e ARCH="$ARCH" -e LAB_VERSION="${LAB_VERSION:-0.4}" "$NAME" bash -c '
+    docker exec -d -e ARCH="$ARCH" -e LAB_VERSION="${LAB_VERSION:-0.5}" "$NAME" bash -c '
         bash /home/builder/build-app.sh > /home/builder/app.log 2>&1
         echo $? > /home/builder/app.exit'
 fi

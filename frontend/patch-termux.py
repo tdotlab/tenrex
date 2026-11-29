@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Make TermuxActivity the one Abrax activity: the chat and the terminal as two tabs.
 
-TermuxActivity becomes a subclass of codex/CodexChatActivity. Its own layout (the terminal,
-extra keys and the session drawer) is moved into the chat's tab stack by installChat(), and the
-hooks the chat needs are added at the end of the class. Run on the com.termux tree, before the
-rename. Every anchor is asserted: an upstream change fails the build instead of half-patching.
+TermuxActivity becomes a subclass of codex/CodexChatActivity. Its own layout (the terminal and
+extra keys) is moved into the chat's tab stack by installChat(), and the hooks the chat needs are
+added at the end of the class. Termux's session drawer is never shown: the chat's drawer lists the
+sessions instead. A few files elsewhere get the terminal's look: colours, default font size, no
+session-switch toasts. Run on the termux-app checkout (argument: its root), before the rename.
+Every anchor is asserted: an upstream change fails the build instead of half-patching.
 """
 import sys
 
-path = sys.argv[1]
-src = open(path, encoding="utf-8").read()
+root = sys.argv[1]
+src = ""
 
 
 def sub(old, new, count=1):
@@ -17,6 +19,37 @@ def sub(old, new, count=1):
     n = src.count(old)
     assert n == count, f"patch-termux: expected {count} of {old[:60]!r}, found {n}"
     src = src.replace(old, new)
+
+
+def patch_file(rel, edits):
+    global src
+    path = f"{root}/{rel}"
+    src = open(path, encoding="utf-8").read()
+    for old, new in edits:
+        sub(old, new)
+    open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
+
+
+# The terminal's colours: the app's background and text instead of pure black and white
+# (foreground, background, cursor). A colors.properties file still overrides them.
+patch_file("terminal-emulator/src/main/java/com/termux/terminal/TerminalColorScheme.java", [
+    ("        0xffffffff, 0xff000000, 0xffffffff};", "        0xffececec, 0xff0f0f0f, 0xffececec};"),
+])
+
+# Default font 9dp instead of 12dp: about 66 columns on a 360dp phone instead of 49.
+# Pinch-zoom still changes it and is remembered.
+patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/preferences/TermuxAppSharedPreferences.java", [
+    ("int defaultFontSize = Math.round(12 * dipInPixels);", "int defaultFontSize = Math.round(9 * dipInPixels);"),
+])
+
+# The header already names the session; no toast on every switch.
+patch_file("app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java", [
+    ("        if (!mActivity.getProperties().areTerminalSessionChangeToastsDisabled()) {",
+     "        if (false) { // Abrax: the header shows the session"),
+])
+
+path = f"{root}/app/src/main/java/com/termux/app/TermuxActivity.java"
+src = open(path, encoding="utf-8").read()
 
 
 # 1. The chat activity is the base class.
@@ -36,6 +69,52 @@ sub("""            mIsInvalidState = true;
         installChat(findViewById(R.id.activity_termux_root_relative_layout));
 
         setMargins();
+""")
+
+# 2b. The terminal's look, once its views exist.
+sub("""        setToggleKeyboardView();
+
+        registerForContextMenu(mTerminalView);
+""", """        setToggleKeyboardView();
+
+        abraxStyleTerminal();
+
+        registerForContextMenu(mTerminalView);
+""")
+
+# 2c. Extra keys in the app's colours (Termux re-creates the view; this runs before each reload).
+sub("""    public void setExtraKeysView(ExtraKeysView extraKeysView) {
+        mExtraKeysView = extraKeysView;
+""", """    public void setExtraKeysView(ExtraKeysView extraKeysView) {
+        mExtraKeysView = extraKeysView;
+        if (extraKeysView != null) extraKeysView.setButtonColors(0xFFECECEC, 0xFFFFFFFF, 0x00000000, 0xFF2C2C2C);
+""")
+
+# 2d. A little more room at the sides than Termux's 3dp, unless termux.properties asks for more.
+sub("int marginHorizontal = mProperties.getTerminalMarginHorizontal();",
+    "int marginHorizontal = Math.max(6, mProperties.getTerminalMarginHorizontal());")
+
+# 2e. Started from the background (launched over a locked screen, say), Android refuses
+# startService and Termux gives up on the whole activity. The chat lives here too, so stay valid
+# and bind in onResume, once the app is in front.
+sub("""            Logger.showToast(this,
+                getString(e.getMessage() != null && e.getMessage().contains("app is in background") ?
+                    R.string.error_termux_service_start_failed_bg : R.string.error_termux_service_start_failed_general),
+                true);
+            mIsInvalidState = true;
+            return;
+        }
+""", """            mAbraxServicePending = true;
+        }
+""")
+sub("""        Logger.logVerbose(LOG_TAG, "onResume");
+
+        if (mIsInvalidState) return;
+""", """        Logger.logVerbose(LOG_TAG, "onResume");
+
+        if (mIsInvalidState) return;
+
+        if (mAbraxServicePending) abraxBindService();
 """)
 
 # 3. One bootstrap run, shared with the chat.
@@ -125,14 +204,128 @@ HOOKS = r'''
         return t == null || t.isEmpty() ? where : where + "  ·  " + t;
     }
 
-    @Override
-    protected void openTerminalDrawer() { getDrawer().openDrawer(Gravity.LEFT); }
+    private boolean mAbraxServicePending;
+
+    /** The service start onCreate could not make from the background. */
+    private void abraxBindService() {
+        try {
+            Intent serviceIntent = new Intent(this, TermuxService.class);
+            startService(serviceIntent);
+            if (bindService(serviceIntent, this, 0)) mAbraxServicePending = false;
+        } catch (Exception e) {
+            Logger.logStackTraceWithMessage(LOG_TAG, "TermuxActivity: TermuxService still not started", e);
+        }
+    }
+
+    private boolean mAbraxRedirecting;
+
+    /** Colours around the terminal, and Termux's own drawer replaced by the chat's. */
+    private void abraxStyleTerminal() {
+        androidx.viewpager.widget.ViewPager keys = getTerminalToolbarViewPager();
+        if (keys != null) keys.setBackgroundColor(0xFF181818);
+        View left = findViewById(R.id.left_drawer);
+        if (left != null) left.setVisibility(View.INVISIBLE);
+        final DrawerLayout termuxDrawer = getDrawer();
+        if (termuxDrawer == null) return;
+        termuxDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+        termuxDrawer.setScrimColor(0);
+        // Ctrl+Alt+Right, the DRAWER extra key and copy mode still reach Termux's drawer; the
+        // moment it moves, close it and open ours.
+        termuxDrawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override
+            public void onDrawerSlide(View drawerView, float offset) {
+                if (offset <= 0 || mAbraxRedirecting) return;
+                mAbraxRedirecting = true;
+                termuxDrawer.post(() -> {
+                    termuxDrawer.closeDrawer(Gravity.LEFT, false);
+                    termuxDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
+                    mAbraxRedirecting = false;
+                    openAppDrawer();
+                });
+            }
+        });
+    }
+
+    private TerminalSession abraxSession(int i) {
+        if (mTermuxService == null || mTermuxService.getTermuxSession(i) == null) return null;
+        return mTermuxService.getTermuxSession(i).getTerminalSession();
+    }
 
     @Override
-    protected boolean terminalDrawerOpen() { return getDrawer().isDrawerOpen(Gravity.LEFT); }
+    protected int terminalSessionCount() {
+        return mTermuxService == null ? 0 : mTermuxService.getTermuxSessionsSize();
+    }
 
     @Override
-    protected void closeTerminalDrawer() { getDrawer().closeDrawers(); }
+    protected int terminalCurrentSession() {
+        TerminalSession s = getCurrentSession();
+        return s == null || mTermuxService == null ? -1 : mTermuxService.getIndexOfSession(s);
+    }
+
+    @Override
+    protected String terminalSessionLabel(int i) {
+        TerminalSession s = abraxSession(i);
+        if (s != null && s.mSessionName != null && !s.mSessionName.isEmpty()) return s.mSessionName;
+        return "Terminal " + (i + 1);
+    }
+
+    @Override
+    protected String terminalSessionDetail(int i) {
+        TerminalSession s = abraxSession(i);
+        if (s == null) return null;
+        if (!s.isRunning()) return "finished";
+        return s.getTitle();
+    }
+
+    @Override
+    protected void switchTerminalSession(int i) {
+        TerminalSession s = abraxSession(i);
+        if (s != null) mTermuxTerminalSessionActivityClient.setCurrentSession(s);
+    }
+
+    /** Kills what runs in it, waits for the exit, then removes it (Termux keeps exited sessions). */
+    @Override
+    protected void closeTerminalSession(int i) {
+        final TerminalSession s = abraxSession(i);
+        if (s == null) return;
+        s.finishIfRunning();
+        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+        final int[] tries = {0};
+        h.post(new Runnable() {
+            @Override
+            public void run() {
+                if (s.isRunning() && tries[0]++ < 30) { h.postDelayed(this, 100); return; }
+                if (mTermuxService != null && mTermuxService.getIndexOfSession(s) >= 0)
+                    mTermuxTerminalSessionActivityClient.removeFinishedSession(s);
+                termuxSessionListNotifyUpdated();
+            }
+        });
+    }
+
+    @Override
+    protected void renameTerminalSession(int i, String name) {
+        TerminalSession s = abraxSession(i);
+        if (s == null) return;
+        s.mSessionName = name == null || name.isEmpty() ? null : name;
+        if (mTermuxService != null && mTermuxService.getTermuxSessionForTerminalSession(s) != null)
+            mTermuxService.getTermuxSessionForTerminalSession(s).getExecutionCommand().shellName = s.mSessionName;
+        termuxSessionListNotifyUpdated();
+    }
+
+    @Override
+    protected void openTerminalSettings() {
+        ActivityUtils.startActivity(this, new Intent(this, SettingsActivity.class));
+    }
+
+    @Override
+    protected boolean terminalExtraKeysShown() { return mPreferences.shouldShowTerminalToolbar(); }
+
+    @Override
+    protected void setTerminalExtraKeysShown(boolean shown) {
+        mPreferences.setShowTerminalToolbar(shown);
+        androidx.viewpager.widget.ViewPager keys = getTerminalToolbarViewPager();
+        if (keys != null) keys.setVisibility(shown ? View.VISIBLE : View.GONE);
+    }
 
     @Override
     protected void newTerminalSession() {
@@ -161,4 +354,4 @@ HOOKS = r'''
 sub("\n    public void finishActivityIfNotFinishing() {", HOOKS)
 
 open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
-print("patch-termux: TermuxActivity patched")
+print("patch-termux: TermuxActivity and the terminal's look patched")
