@@ -26,11 +26,14 @@ else
     for f in codex codex-code-mode-host; do
         docker cp "$HERE/payload/$f-$CARCH" "$NAME:/home/builder/cdxlab-payload/$f-$CARCH"
     done
+    # Extra Termux packages (fetch-debs.py), installed with dpkg on first launch.
+    [ -d "$HERE/payload/debs-$ARCH" ] || { echo "payload/debs-$ARCH missing: run fetch-debs.py $ARCH" >&2; exit 1; }
+    docker cp "$HERE/payload/debs-$ARCH" "$NAME:/home/builder/cdxlab-payload/debs"
     docker exec -u 0 "$NAME" chown -R builder:builder /home/builder/cdxlab-frontend \
         /home/builder/cdxlab-payload /home/builder/build-app.sh
     # Detached, so the build keeps going if this shell or session ends.
     docker exec "$NAME" rm -f /home/builder/app.exit
-    docker exec -d -e ARCH="$ARCH" -e LAB_VERSION="${LAB_VERSION:-0.6.1}" "$NAME" bash -c '
+    docker exec -d -e ARCH="$ARCH" -e LAB_VERSION="${LAB_VERSION:-0.7}" "$NAME" bash -c '
         bash /home/builder/build-app.sh > /home/builder/app.log 2>&1
         echo $? > /home/builder/app.exit'
 fi

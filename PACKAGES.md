@@ -23,28 +23,14 @@ Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
 
 | Item | arm64 | 32-bit ARM | Notes |
 | --- | --- | --- | --- |
-| OpenSSH (`openssh`) | yes | yes | Not in either APK. Main Termux already uses port 8022, so ours needs another default. |
 | QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
 
 ### Fixes and features waiting for the next version
 
 Collect them here; build only when T asks for a version (T, 2026-11-29: not one per bug).
-
-- `thread not found` on every send after `codex app-server` restarts under an open chat:
-  `afterSignedIn` resumes the thread only when the chat is empty (read in the code). Workaround:
-  tap +, reopen the chat from the drawer. Seen during a `pkg install` mirror test with Hermes
-  open in the terminal, which also closed; suspected, unconfirmed, Android's phantom process
-  killer (drawer, Log: `codex exited 137`).
-- After a dropped connection the half-written reply stays above the retried one, and every retry
-  adds a line. Cause of the drop (DNS lookup, T was in another app) unknown.
-- OpenSSH in the APK, `sshd` on another port such as 8023. Promised for 0.3, left out.
-- Codex's slash commands from the chat (`/compact`, `/review`); today they go to the model as
-  text.
-- Searching past chats: Codex says it has no tool. Tell it the sessions are in
-  `~/.codex/sessions`. A third-party guide
-  (https://vshulcz.github.io/deja-vu/guide/codex-history.html) says Codex compresses rollouts to
-  `.jsonl.zst` after seven days, so search those too (`zstd` is in the bootstrap); not checked
-  on our versions.
+None waiting: the five listed after 0.6.1 (reload after an app-server restart, retried
+replies, OpenSSH on 8023, slash commands, searching past chats) went into 0.7 (README, The
+app).
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
@@ -55,7 +41,7 @@ aarch64 index:
 - `codex` 0.172.0 is a 92.6 MB download (361 MiB installed). Its dependencies (git, libc++,
   openssl) are already in our bootstrap at the same versions. Termux's recipe builds and
   installs `codex-code-mode-host` too.
-- OpenSSH needs 7 more packages, 2.3 MB.
+- OpenSSH needs 7 more packages, 2.3 MB (carried from 0.7).
 - Our four unreleased 32-bit patches are not in Termux's build.
 - Termux publishes no `codex` for `arm`. Our own 32-bit build is rewritten the same way.
 - Done in 0.3 for Codex and both code-mode hosts (`payload/`), and for anything later
@@ -68,7 +54,9 @@ has about 24 GB free (late 2026-11-28). The space freed inside Docker reaches
 ## In the current APKs
 
 Added by us: openssl, ca-certificates, git, ripgrep, proot-distro. In 0.3, outside the
-bootstrap: `codex`, `codex-code-mode-host` and the apt retarget hook.
+bootstrap: `codex`, `codex-code-mode-host` and the apt retarget hook. In 0.7: `openssh`,
+`openssh-sftp-server` and their missing dependencies (krb5, ldns, libedit, libresolv-wrapper,
+termux-auth), installed with `dpkg` on first start; `sshd` on port 8023.
 
 Termux's own base set: apt, bash, libbz2, command-not-found, proot, coreutils, dash, diffutils, findutils, gawk, grep, gzip, less, procps, psmisc, sed, tar, termux-core, termux-exec, termux-keyring, termux-tools, util-linux, ed, debianutils, dos2unix, inetutils, lsof, nano, net-tools, patch, unzip.
 

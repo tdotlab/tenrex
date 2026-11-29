@@ -2,11 +2,16 @@ package com.termux.app.codex;
 
 import android.app.Dialog;
 import android.graphics.Typeface;
+import android.content.Context;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -33,6 +38,9 @@ final class ChatDrawer {
     private LinearLayout mThreadList, mSessionList;
     private View mDrawerChatItems, mDrawerTermItems;
     private TextView mDrawerListLabel, mUsage;
+    private EditText mSearch;
+    private int mListSeq;               // a reply to an older list or search request is dropped
+    private final Runnable mSearchNow = this::loadThreads;
     final View mView;
 
     ChatDrawer(CodexChatActivity activity) {
@@ -68,6 +76,24 @@ final class ChatDrawer {
         mDrawerListLabel.setLetterSpacing(0.08f);
         mDrawerListLabel.setPadding(dp(16), dp(12), dp(16), dp(6));
         d.addView(mDrawerListLabel);
+        mSearch = field(mActivity, "Search chats", false);
+        mSearch.setTextSize(14);
+        mSearch.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        mSearch.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                mActivity.mMain.removeCallbacks(mSearchNow);
+                mActivity.mMain.postDelayed(mSearchNow, 350);
+            }
+        });
+        mSearch.setOnEditorActionListener((v, action, ev) -> {
+            mActivity.mMain.removeCallbacks(mSearchNow);
+            loadThreads();
+            return false;
+        });
+        d.addView(mSearch, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Ui.margins(mSearch, dp(12), 0, dp(12), dp(6));
         ScrollView scroll = new ScrollView(mActivity);
         LinearLayout lists = Ui.column(mActivity);
         mThreadList = Ui.column(mActivity);
@@ -101,39 +127,53 @@ final class ChatDrawer {
         mDrawerChatItems.setVisibility(mActivity.mTerminalTab ? View.GONE : View.VISIBLE);
         mDrawerTermItems.setVisibility(mActivity.mTerminalTab ? View.VISIBLE : View.GONE);
         mThreadList.setVisibility(mActivity.mTerminalTab ? View.GONE : View.VISIBLE);
+        mSearch.setVisibility(mActivity.mTerminalTab ? View.GONE : View.VISIBLE);
         mSessionList.setVisibility(mActivity.mTerminalTab ? View.VISIBLE : View.GONE);
         mDrawerListLabel.setText(mActivity.mTerminalTab ? "TERMINALS" : "CHATS");
         if (mActivity.mTerminalTab) renderSessions();
     }
 
+    /** The recent chats, or the ones matching the search field (titles and what was said). */
     void loadThreads() {
-        JSONObject p = obj("limit", 50);
-        put(p, "sortKey", "updated_at");
-        mClient.request("thread/list", p, (r, e) -> {
+        final String q = mSearch.getText().toString().trim();
+        final int seq = ++mListSeq;
+        JSONObject p = obj("sortKey", "updated_at");
+        if (!q.isEmpty()) put(p, "searchTerm", q);
+        put(p, "limit", q.isEmpty() ? 50 : 30);
+        mClient.request(q.isEmpty() ? "thread/list" : "thread/search", p, (r, e) -> {
+            if (seq != mListSeq) return;
             mThreadList.removeAllViews();
-            if (r == null) {
-                TextView t = Ui.text(mActivity, 13, Ui.FAINT);
-                t.setText(e == null ? "Codex is not running" : message(e));
-                t.setPadding(dp(16), dp(8), dp(16), dp(8));
-                mThreadList.addView(t);
-                return;
-            }
-            JSONArray data = r.optJSONArray("data");
+            JSONArray data = r == null ? null : r.optJSONArray("data");
             if (data == null || data.length() == 0) {
                 TextView t = Ui.text(mActivity, 13, Ui.FAINT);
-                t.setText("No chats yet");
+                t.setText(r == null ? (e == null ? "Codex is not running" : message(e)) : q.isEmpty() ? "No chats yet" : "No chats match");
                 t.setPadding(dp(16), dp(8), dp(16), dp(8));
                 mThreadList.addView(t);
                 return;
             }
             for (int i = 0; i < data.length(); i++) {
-                JSONObject t = data.optJSONObject(i);
-                if (t != null) mThreadList.addView(threadRow(t));
+                JSONObject o = data.optJSONObject(i);
+                if (o == null) continue;
+                if (q.isEmpty()) mThreadList.addView(threadRow(o, null));
+                else if (o.optJSONObject("thread") != null) mThreadList.addView(threadRow(o.optJSONObject("thread"), str(o, "snippet")));
             }
         });
     }
 
-    private View threadRow(JSONObject t) {
+    /** Fills the search field (the drawer is opening) and puts the keyboard on it if empty. */
+    void openSearch(String q) {
+        mSearch.setText(q);
+        mSearch.setSelection(mSearch.length());
+        if (!q.isEmpty()) return;
+        mSearch.requestFocus();
+        // After the drawer has opened: while it moves, the activity hides the keyboard.
+        mActivity.mMain.postDelayed(() -> {
+            InputMethodManager im = (InputMethodManager) mActivity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (im != null) im.showSoftInput(mSearch, InputMethodManager.SHOW_IMPLICIT);
+        }, 400);
+    }
+
+    private View threadRow(JSONObject t, String snippet) {
         final String id = t.optString("id");
         LinearLayout row = Ui.column(mActivity);
         row.setPadding(dp(16), dp(10), dp(16), dp(10));
@@ -154,6 +194,14 @@ final class ChatDrawer {
         sub.setSingleLine(true);
         sub.setEllipsize(TextUtils.TruncateAt.START);
         row.addView(title);
+        if (snippet != null && !snippet.trim().isEmpty()) {
+            TextView s = Ui.text(mActivity, 12, Ui.MUTED);
+            s.setText(snippet.trim().replace('\n', ' '));
+            s.setMaxLines(2);
+            s.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(s);
+            Ui.margins(s, 0, dp(3), 0, 0);
+        }
         row.addView(sub);
         Ui.margins(sub, 0, dp(3), 0, 0);
         row.setOnClickListener(v -> {

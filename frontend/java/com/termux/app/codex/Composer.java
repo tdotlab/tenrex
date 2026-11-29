@@ -13,7 +13,10 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** The message box: the input, its chips, the mic and the send or stop button. */
+import java.util.List;
+
+/** The message box: the input, its chips, the mic and the send or stop button, and the slash
+ *  command menu over it. */
 final class Composer {
 
     private final CodexChatActivity mActivity;
@@ -22,6 +25,8 @@ final class Composer {
     TextView mChipModel, mChipMode, mChipFolder;
     private SendView mSend;
     private View mMic;
+    private MaxHeightScroll mSuggestScroll;
+    private LinearLayout mSuggest;
     Dictation mDictation;
 
     Composer(CodexChatActivity activity) {
@@ -49,6 +54,16 @@ final class Composer {
     private View buildComposer() {
         LinearLayout outer = Ui.column(mActivity);
         outer.setPadding(dp(10), dp(4), dp(10), dp(10));
+        mSuggestScroll = new MaxHeightScroll(mActivity);
+        mSuggestScroll.max = dp(230);
+        mSuggestScroll.setBackground(Ui.round(mActivity, Ui.SURFACE, 16, Ui.BORDER));
+        mSuggest = Ui.column(mActivity);
+        mSuggest.setPadding(0, dp(4), 0, dp(4));
+        mSuggestScroll.addView(mSuggest);
+        mSuggestScroll.setVisibility(View.GONE);
+        outer.addView(mSuggestScroll, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        Ui.margins(mSuggestScroll, 0, 0, 0, dp(6));
+
         LinearLayout box = Ui.column(mActivity);
         box.setBackground(Ui.round(mActivity, Ui.SURFACE, 22, Ui.BORDER));
         outer.addView(box, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -65,7 +80,10 @@ final class Composer {
         mInput.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            @Override public void afterTextChanged(Editable s) { mActivity.updateWorking(); }
+            @Override public void afterTextChanged(Editable s) {
+                mActivity.updateWorking();
+                suggest(s.toString());
+            }
         });
         box.addView(mInput, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -109,6 +127,35 @@ final class Composer {
         box.addView(dict, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         mDictation = new Dictation(mActivity, mInput, tools, dict, wave);
         return outer;
+    }
+
+    /** The commands matching "/prefix" while it is typed; tapping one runs it or fills it in. */
+    private void suggest(String text) {
+        List<SlashCommands.Command> m = mActivity.mSlash.matches(text);
+        mSuggest.removeAllViews();
+        mSuggestScroll.setVisibility(m.isEmpty() ? View.GONE : View.VISIBLE);
+        for (final SlashCommands.Command c : m) {
+            LinearLayout row = Ui.column(mActivity);
+            row.setPadding(dp(14), dp(8), dp(14), dp(8));
+            row.setBackground(Ui.ripple(mActivity, Ui.SURFACE, 0, 0));
+            TextView name = Ui.mono(mActivity, 14, Ui.TEXT);
+            name.setText("/" + c.name + (c.args == null ? "" : " " + c.args));
+            TextView help = Ui.text(mActivity, 12, Ui.MUTED);
+            help.setText(c.alias == null ? c.help : c.help + " (also /" + c.alias + ")");
+            row.addView(name);
+            row.addView(help);
+            Ui.margins(help, 0, dp(2), 0, 0);
+            row.setOnClickListener(v -> {
+                String cmd = "/" + c.name;
+                if (c.takesText()) {
+                    mInput.setText(cmd + " ");
+                    mInput.setSelection(mInput.length());
+                } else if (mActivity.mSlash.run(cmd)) {
+                    mInput.setText("");
+                }
+            });
+            mSuggest.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     private TextView roundButton(String glyph, int fill, int color, String description) {

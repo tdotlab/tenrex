@@ -39,7 +39,7 @@ mods="app terminal-emulator terminal-view termux-shared"
 # Our own version on top of upstream 0.118.0, so an upgrade shows in app info and versionCode
 # keeps rising. LAB_VERSION is major.minor[.patch]: 0.6.1 -> 0.118.0+lab.0.6.1, code 1180601
 # (118000 + major*100 + minor until 0.6, so every 0.6.x and later is above those).
-LAB_VERSION=${LAB_VERSION:-0.6.1}
+LAB_VERSION=${LAB_VERSION:-0.7}
 IFS=. read -r v_major v_minor v_patch <<< "$LAB_VERSION"
 lab_code=$((1180000 + v_major * 10000 + v_minor * 100 + ${v_patch:-0}))
 sed -i -E "s/versionCode 118$/versionCode $lab_code/; s/versionName \"0.118.0\"/versionName \"0.118.0+lab.$LAB_VERSION\"/" app/build.gradle
@@ -100,6 +100,8 @@ mkdir -p "$A/prefix/bin"
 cp "$PAYLOAD/codex-$CARCH" "$A/prefix/bin/codex"
 cp "$PAYLOAD/codex-code-mode-host-$CARCH" "$A/prefix/bin/codex-code-mode-host"
 cp -r "$FRONT/prefix/." "$A/prefix/"
+mkdir -p "$A/prefix/var/cache/cdxlab/debs"
+cp "$PAYLOAD"/debs/*.deb "$A/prefix/var/cache/cdxlab/debs/"
 (cd "$A/prefix" && find . -type f | sed 's|^\./||' | sort | while read -r f; do
     case $f in bin/*|libexec/*) mode=755 ;; *) mode=644 ;; esac
     echo "$mode $(stat -c %s "$f") $f"

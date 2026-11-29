@@ -76,3 +76,23 @@ the `codex` build). Then one compile of `codex` with patches 1-4, only on T's wo
 
 Not yet audited: repeated config and certificate loading seen in the logs, memory use, the sandbox
 fence.
+
+# Front end audit (2026-11-29)
+
+All of `frontend/java` read (about 5,000 lines) before 0.7. Fixed in 0.7:
+
+- `Transcript.remove` left removed rows in its id index, dirty set and plan references, and
+  notified the list once per row during bulk removal; it now clears all three, notifies once
+  and updates the empty state.
+- `CodexClient` kept the dead app-server's stdin after the process exited; a late write went
+  to a closed pipe. It is cleared on exit.
+- After answering a question card, every option dimmed; the picked one now stays bright.
+- `SettingsSheet` used `Os.getpwuid`, which is not public API and failed to compile against
+  the SDK; the SSH hint derives the `u0_aNNN` name from the uid instead.
+- The drawer search showed snippets with line breaks; they are flattened to one line.
+
+Checked and left alone: Back closes the drawer, then dictation, then Terminal to Chat, then
+leaves (on the A10e, 0.7); `/search` from the slash menu opens the drawer with the keyboard on
+the search field (A10e). The thread-not-found retry, turn bookkeeping (`expectTurn`, the 5 s
+give-up) and `thread/unsubscribe` on leave read correctly but need a signed-in session with a
+restarted app-server to exercise, which was not done on the A10e.

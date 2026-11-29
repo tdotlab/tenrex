@@ -12,6 +12,17 @@ Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clon
 from 0.6.1 on (older ones keep `codexlab-`). Versions: a minor number (0.7) marks a build worth
 keeping; small iterations between them are patch builds (0.6.1, 0.6.2).
 
+0.7 is the batch T asked for after 0.6.1: chats reload after an app-server restart instead of
+failing with "thread not found", a retried reply no longer leaves its half-written text behind,
+slash commands, search of past chats (drawer and a Codex skill), and OpenSSH on port 8023,
+plus the fixes from a read-through of the whole front end ([AUDIT.md](AUDIT.md)).
+Only the arm64 APK of 0.7 is built, and it has not been installed on a phone. The same front
+end was tried on the A10e in an armv7 test build (older Codex payload, since deleted): slash
+menu, drawer search, `/search`, Back, and `sshd` start, answer on 8023 and stop. Not tried:
+any live chat feature (restart reload, retry rows, chat slash commands, search with results).
+The armv7 0.7 APK waits on a rebuilt Codex (patches 11-14): its final link hung for over two
+hours after C: had filled up, and was stopped.
+
 0.6.1 adds the Abrax launcher icon (an A on a violet tile, the crossbar an amber cursor) in
 place of Termux's. 0.6 cut the extra-keys bar to one slim row that no longer swipes. 0.5 was
 T's 0.4 feedback: short labels ("Luna · Med"), a model sheet that fits and stays open, a
@@ -22,6 +33,7 @@ and T's notes on it drove 0.5. APKs and bootstraps are not in Git.
 
 | File | Version | Codex inside | APK SHA-256 |
 | --- | --- | --- | --- |
+| `abrax-0.7-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.7` (1180700) | Termux's 0.172.0 | `561e934e...8afc51` |
 | `abrax-0.6.1-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.6.1` (1180601) | Termux's 0.172.0 | `ee4cade4...694c459a` |
 | `abrax-0.6.1-armv7.apk` (`armeabi-v7a`) | `0.118.0+lab.0.6.1` (1180601) | ours, 0.174.0-alpha.9 | `f6d7fb84...0e79c9c` |
 | `codexlab-0.6-arm64.apk` (`arm64-v8a`) | `0.118.0+lab.0.6` (118006) | Termux's 0.172.0 | `ad699c8e...4477f1` |
@@ -80,6 +92,27 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   model of a name gets the bare name, older ones their version) with the raw ids inside the
   sheet. Settings (drawer) holds the rarely touched switches: usage shown as left or used,
   short or full labels, extra keys, Termux's own terminal settings, sign out.
+- Slash commands (`SlashCommands`): typing `/` opens a menu above the box. `/compact`,
+  `/review [focus]`, `/init`, `/fork` and `/rename name` go to the app-server's own requests
+  (`thread/compact/start`, `review/start`, `thread/fork`, `thread/name/set`); `/new`, `/model`,
+  `/approvals` (`/permissions`), `/folder` (`/cd`) and `/search` open our pickers.
+  `!command` runs a shell command in the chat folder through `thread/shellCommand`
+  (unsandboxed, like everything here). An unknown `/word` is sent to Codex as text.
+- Past chats: a search field at the top of the drawer queries `thread/search` (titles and
+  message text, with a snippet per hit). For Codex itself, `CodexOverlay.installSkills`
+  copies `prefix/share/cdxlab/skills/past-chats` to `~/.agents/skills/abrax-past-chats`,
+  which tells it where the rollouts are and how to search the `.jsonl.zst` ones with `rg -z`.
+  It is refreshed on each start while it keeps its `abrax-managed:` line.
+- Reconnecting: when `codex app-server` exits or unloads the open chat, the chat is marked
+  detached and the next send reloads it with `thread/resume` first (a `thread not found`
+  answer also triggers one reload and retry). Retried streams drop their half-written rows and
+  show the retry in the status bar instead of a red line per attempt. Leaving a chat that is
+  not working sends `thread/unsubscribe` so the server can unload it.
+- SSH: the APK carries Termux's `openssh` and the libraries the bootstrap lacks
+  (`fetch-debs.py`, verified against the index's SHA-256 and retargeted); the app installs
+  them with `dpkg` after each update (log `var/log/cdxlab-packages.log`). `sshd` listens on
+  8023 (`etc/ssh/sshd_config.d/cdxlab.conf`), so main Termux keeps 8022. Settings, SSH starts
+  and stops it and shows the `ssh -p 8023 user@address` line.
 - The Terminal tab is Termux's terminal engine (`terminal-emulator`, `TerminalView`)
   restyled: the app's colours (`colors.properties` still overrides), extra keys in the app's
   palette in one 34dp row (ESC, TAB, CTRL, ALT, -, /, arrows; swipe up on an arrow for
@@ -107,14 +140,14 @@ list is missing). The arm64 Codex is older (0.172.0) and has not been probed.
 From Git Bash, with Docker Desktop running. `ARCH` is `aarch64` (default) or `arm`.
 
 ```
-ARCH=arm OUT=abrax-0.6.1-armv7.apk LAB_VERSION=0.6.1 bash run-app.sh   # APK, about 1 min
+ARCH=arm OUT=abrax-0.7-armv7.apk LAB_VERSION=0.7 bash run-app.sh   # APK, about 1 min
 ARCH=arm bash run.sh                     # bootstrap packages, hours
 VERSION=0.7 bash build-both.sh           # both bootstraps, then both APKs
 ```
 
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
-existing file. `LAB_VERSION` (major.minor[.patch], default 0.6.1) sets `versionName` `0.118.0+lab.<v>`
+existing file. `LAB_VERSION` (major.minor[.patch], default 0.7) sets `versionName` `0.118.0+lab.<v>`
 and a rising `versionCode` (1180000 + major*10000 + minor*100 + patch; builds up to 0.6 used
 118000 + major*100 + minor, all lower). Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
 
@@ -152,18 +185,19 @@ produced the previous APK.
 
 ## Remaining
 
-0.6.1 on the S25 (T installs). Not checked on the A10e: the stop button (needs a running turn),
-the DRAWER extra key's redirect, and the 9dp default font (the A10e keeps T's pinched size, so
-only a fresh install shows it). Termux seams still showing: the terminal's long-press menu
-(copy, paste, More), Termux's own settings screen (reached from ours), and its dialogs (max
-sessions and the like).
+For 0.7: rebuild the armv7 Codex with patches 11-14 (`../codex-termux-armv7`, where the
+revision 3 changes are still uncommitted; delete the armv7 release `target` first, since the
+disk-full runs may have left damaged artifacts), build `abrax-0.7-armv7.apk` with it, install
+on the A10e, and test the live chat features with `gpt-6-luna`. T installs on the S25.
+
+Not checked on any 0.5+ build: the stop button, the DRAWER extra key's redirect, and the 9dp
+default font on a fresh install. Termux seams still showing: the terminal's long-press menu
+(copy, paste, More), Termux's own settings screen (reached from ours), and its dialogs.
+
+Not done: NEON in the armv7 Codex (Rust 1.100 marks it unstable there); durations come from
+the phone's clock rather than the server's `startedAtMs`/`completedAtMs`.
 
 Bugs and requests waiting for the next version: [PACKAGES.md](PACKAGES.md).
-
-Not done: the four unreleased patches and NEON in the armv7 Codex (one phone-target compile,
-on T's word); durations come from the phone's clock rather than the server's
-`startedAtMs`/`completedAtMs`; no OpenSSH (both apps' `sshd` would default to port 8022).
-What goes in next: [PACKAGES.md](PACKAGES.md).
 
 ## Audit and next build
 

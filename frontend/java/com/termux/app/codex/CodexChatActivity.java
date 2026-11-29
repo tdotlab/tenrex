@@ -99,6 +99,12 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     private long mContextUsedPct = -1;
     private JSONObject mRateLimits;
     private boolean mTriedResume, mRestartWanted;
+    private boolean mStopping;          // interrupt sent, the turn has not ended yet
+    private boolean mDetached;          // the open chat is not loaded in the running app-server
+    private String mRetry;              // the server is retrying a request: shown in the status bar
+    private String mLastError;          // the last error notice, so a failed turn does not repeat it
+    private int mExpectSeq;             // expectTurn(): drops a stale give-up
+    SlashCommands mSlash;
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -230,13 +236,20 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     private void afterBootstrap() {
         try { startBackgroundService(); } catch (Exception ignored) {}
         CodexOverlay.quietMotd();
-        if (CodexOverlay.isCurrent(this)) { startCodex(); return; }
+        if (CodexOverlay.isCurrent(this)) {
+            CodexOverlay.installSkills();
+            CodexOverlay.installPackagesAsync(this);
+            startCodex();
+            return;
+        }
         banner("Installing Codex", false);
         final Context ctx = getApplicationContext();
         new Thread(() -> {
             try {
                 CodexOverlay.install(ctx, (what, done, total) -> mMain.post(() ->
                     banner("Installing Codex  " + (total > 0 ? done * 100 / total : 0) + "%", false)));
+                CodexOverlay.installSkills();
+                CodexOverlay.installPackagesAsync(ctx);
                 mMain.post(this::startCodex);
             } catch (Exception e) {
                 final String m = String.valueOf(e.getMessage());
@@ -273,8 +286,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (state == CodexClient.State.READY) {
             onReady();
         } else if (state == CodexClient.State.EXITED) {
-            mTurnId = null;
-            mAwaiting = false;
+            // Whatever was running died with the server; a new one must load the chat again.
+            endTurnState();
+            if (mThreadId != null) mDetached = true;
             updateWorking();
             if (mRestartWanted) { mRestartWanted = false; startCodex(); return; }
             banner(detail + ". Tap to restart.", true);
@@ -304,9 +318,11 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             mTriedResume = true;
             String last = mPrefs.getString("lastThread", null);
             if (last != null) resume(last);
-        } else if (mThreadId != null && mTranscript.mItems.isEmpty()) {
+        } else if (mThreadId != null && (mDetached || mTranscript.mItems.isEmpty())) {
+            // After a restart: reload the chat, with anything that happened while we were gone.
             String id = mThreadId;
             mThreadId = null;
+            mDetached = false;
             resume(id);
         }
     }
@@ -314,10 +330,10 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     @Override
     public void onNotification(String method, JSONObject p) {
         String tid = str(p, "threadId");
-        if (tid != null && mThreadId != null && !tid.equals(mThreadId)) {
-            if ("thread/name/updated".equals(method)) return;
-            return; // another thread (e.g. a terminal session); the drawer shows it
-        }
+        // Only the open chat's events; a chat we left may still be streaming. While a new chat's
+        // thread/start is on its way the id is not known yet, so those pass.
+        if (tid != null && !tid.equals(mThreadId) && !(mThreadId == null && mAwaiting)) return;
+        if (mRetry != null && method.startsWith("item/")) mRetry = null;
         switch (method) {
             case "turn/started": {
                 JSONObject t = p.optJSONObject("turn");
@@ -390,11 +406,26 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
                 refreshHeader();
                 break;
             }
+            case "thread/closed":
+                // Unloaded by the server; the next message loads it again first.
+                if (mThreadId != null) mDetached = true;
+                break;
             case "error": {
                 JSONObject err = p.optJSONObject("error");
                 String msg = err == null ? "Unknown error" : err.optString("message", "Unknown error");
-                boolean retry = p.optBoolean("willRetry");
-                mTranscript.notice(retry ? "Retrying: " + msg : msg, !retry);
+                if (p.optBoolean("willRetry")) {
+                    // A dropped stream is retried from the start: the half-written rows go, and
+                    // the status bar says so instead of a red notice per attempt.
+                    for (int i = mTranscript.mItems.size() - 1; i >= 0; i--) {
+                        ChatItem c = mTranscript.mItems.get(i);
+                        if (c.running() && (c.kind == ChatItem.ASSISTANT || c.kind == ChatItem.REASONING)) mTranscript.remove(c);
+                    }
+                    mRetry = msg.length() > 70 ? msg.substring(0, 69) + "…" : msg;
+                    updateWorking();
+                } else {
+                    mLastError = msg;
+                    mTranscript.notice(msg, true);
+                }
                 break;
             }
             case "warning": {
@@ -448,6 +479,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mTurnId == null || mTurnId.equals(id)) {
             mTurnId = null;
             mAwaiting = false;
+            mStopping = false;
+            mRetry = null;
         }
         long now = System.currentTimeMillis();
         for (ChatItem c : mTranscript.mItems) {
@@ -460,17 +493,35 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         String status = turn.optString("status");
         if ("failed".equals(status)) {
             JSONObject err = turn.optJSONObject("error");
-            mTranscript.notice(err == null ? "The turn failed" : err.optString("message", "The turn failed"), true);
+            String msg = err == null ? "The turn failed" : err.optString("message", "The turn failed");
+            if (!msg.equals(mLastError)) mTranscript.notice(msg, true); // "error" already showed it
         } else if ("interrupted".equals(status)) {
             mTranscript.notice("Stopped", false);
         }
+        mLastError = null;
         updateWorking();
+    }
+
+    /** Turn state after the server went away: nothing is running, nothing can be answered. */
+    private void endTurnState() {
+        mTurnId = null;
+        mAwaiting = false;
+        mStopping = false;
+        mRetry = null;
+        for (ChatItem c : mTranscript.mItems) {
+            if (c.running()) { c.status = "completed"; mTranscript.dirty(c); }
+            if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) {
+                c.resolved = true;
+                c.resolution = "Codex restarted";
+                mTranscript.dirty(c);
+            }
+        }
     }
 
     @Override
     public void onServerRequest(Object id, String method, JSONObject p) {
         String tid = str(p, "threadId");
-        if (tid != null && mThreadId != null && !tid.equals(mThreadId)) {
+        if (tid != null && !tid.equals(mThreadId)) {
             mClient.respondError(id, "That chat is not open in " + APP_NAME);
             return;
         }
@@ -480,6 +531,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     // ------------------------------------------------------------------ threads
 
     void newChat() {
+        leave();
         clearChat();
         mThreadId = null;
         mPrefs.edit().remove("lastThread").apply();
@@ -489,6 +541,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
 
     void resume(String id) {
         if (id.equals(mThreadId) && !mTranscript.mItems.isEmpty()) return;
+        if (!id.equals(mThreadId)) leave();
         clearChat();
         mThreadId = id;
         refreshHeader();
@@ -506,6 +559,39 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             applyThreadResponse(r);
             loadHistory(r.optJSONObject("thread"));
         });
+    }
+
+    /** Stops streaming the chat we are leaving, so the server can unload it and free memory.
+     *  One that is still working keeps going and is left alone. */
+    private void leave() {
+        if (mThreadId == null || mTurnId != null || mAwaiting || mDetached) return;
+        if (mClient.getState() != CodexClient.State.READY) return;
+        mClient.request("thread/unsubscribe", obj("threadId", mThreadId), (r, e) -> {});
+    }
+
+    /** Loads the open chat into the server again (after it was unloaded) without its history. */
+    private void reattach(Runnable then, ChatItem u) {
+        final String id = mThreadId;
+        JSONObject p = obj("threadId", id);
+        put(p, "excludeTurns", true);
+        mClient.request("thread/resume", p, (r, e) -> {
+            if (!id.equals(mThreadId)) return;
+            if (r == null) { failed(u, e); return; }
+            mDetached = false;
+            // A folder picked while detached still applies to the next turn.
+            boolean dirty = mFolder.mCwdDirty;
+            String cwd = mFolder.mCwd;
+            applyThreadResponse(r);
+            if (dirty) { mFolder.mCwd = cwd; mFolder.mCwdDirty = true; }
+            mApprovals.mModeSent = false;
+            then.run();
+        });
+    }
+
+    /** Runs then once the open chat is loaded in the server (reattaching first if needed). */
+    void withThread(Runnable then) {
+        if (mDetached) reattach(then, null);
+        else then.run();
     }
 
     private void applyThreadResponse(JSONObject r) {
@@ -567,6 +653,10 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mModels.mServerModel = null;
         mModels.mServerEffort = null;
         mApprovals.mModeSent = false;
+        mStopping = false;
+        mRetry = null;
+        mLastError = null;
+        mDetached = false;
         updateEmpty();
         updateWorking();
     }
@@ -579,15 +669,75 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             if (mTurnId != null) interrupt();
             return;
         }
+        boolean taken = mSlash.isCommand(text) ? mSlash.run(text) : sendText(text);
+        if (taken) mComposer.mInput.setText("");
+    }
+
+    CodexClient client() { return mClient; }
+
+    boolean busy() { return working(); }
+
+    /** A request that starts a turn of its own (compact, review, a shell command) is on its way. */
+    void expectTurn() {
+        mAwaiting = true;
+        updateWorking();
+    }
+
+    /** Its answer: the turn, if it came with one; otherwise turn/started follows shortly. */
+    void turnRequested(JSONObject r, JSONObject e) {
+        if (r == null) { failed(null, e); return; }
+        JSONObject t = r.optJSONObject("turn");
+        if (t != null && mTurnId == null && !mFinishedTurns.contains(t.optString("id"))) {
+            mTurnId = t.optString("id");
+            mTurnStartedAt = System.currentTimeMillis();
+        }
+        if (mTurnId != null) {
+            mAwaiting = false;
+            updateWorking();
+            return;
+        }
+        // If no turn shows up after all, stop saying "Sending".
+        final int seq = ++mExpectSeq;
+        mMain.postDelayed(() -> {
+            if (seq != mExpectSeq || mTurnId != null || !mAwaiting) return;
+            mAwaiting = false;
+            updateWorking();
+        }, 5000);
+    }
+
+    /** Runs then with a chat open and loaded, starting a new one if there is none. */
+    void ensureThread(Runnable then) {
+        if (mThreadId == null) startThread(then, null);
+        else withThread(then);
+    }
+
+    void setThreadName(String name) {
+        mThreadName = name;
+        refreshHeader();
+    }
+
+    void openChatSearch(String q) {
+        hideKeyboard();
+        mDrawer.openDrawer(Gravity.START);
+        mChats.openSearch(q);
+    }
+
+    /** Toasts why not, if Codex cannot take a request now. */
+    boolean ready() {
         if (mClient.getState() != CodexClient.State.READY) {
             toast("Codex is not running yet");
-            return;
+            return false;
         }
         if (mSignIn.visible()) {
             toast("Sign in first");
-            return;
+            return false;
         }
-        mComposer.mInput.setText("");
+        return true;
+    }
+
+    /** Sends a message to the open chat (starting one if needed); false if Codex is not ready. */
+    boolean sendText(String text) {
+        if (!ready()) return false;
         final ChatItem u = new ChatItem(ChatItem.USER);
         u.text.append(text);
         u.clientId = UUID.randomUUID().toString();
@@ -597,13 +747,18 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mThreadId == null) {
             mAwaiting = true;
             updateWorking();
-            startThread(() -> startTurn(u), u);
+            startThread(() -> startTurn(u, false), u);
+        } else if (mDetached) {
+            mAwaiting = true;
+            updateWorking();
+            reattach(() -> startTurn(u, false), u);
         } else if (mTurnId != null) {
             steer(u);
         } else {
-            startTurn(u);
+            startTurn(u, false);
         }
         refreshHeader();
+        return true;
     }
 
     private void startThread(Runnable then, ChatItem u) {
@@ -619,7 +774,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         });
     }
 
-    private void startTurn(ChatItem u) {
+    private void startTurn(ChatItem u, boolean retried) {
         mAwaiting = true;
         updateWorking();
         JSONObject p = obj("threadId", mThreadId);
@@ -627,10 +782,17 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         put(p, "clientUserMessageId", u.clientId);
         if (mModels.mModel != null) put(p, "model", mModels.mModel);
         if (mModels.mEffort != null) put(p, "effort", mModels.mEffort);
-        if (mFolder.mCwdDirty) { put(p, "cwd", mFolder.mCwd); mFolder.mCwdDirty = false; }
+        final boolean sentCwd = mFolder.mCwdDirty;
+        if (sentCwd) put(p, "cwd", mFolder.mCwd);
         mApprovals.putMode(p, true);
         mClient.request("turn/start", p, (r, e) -> {
-            if (r == null) { failed(u, e); return; }
+            if (r == null) {
+                // The server lost the chat (unloaded, or restarted under us): load it, try once more.
+                if (!retried && message(e).contains("thread not found")) { reattach(() -> startTurn(u, true), u); return; }
+                failed(u, e);
+                return;
+            }
+            if (sentCwd) mFolder.mCwdDirty = false;
             JSONObject t = r.optJSONObject("turn");
             if (t != null && mTurnId == null && !mFinishedTurns.contains(t.optString("id"))) {
                 mTurnId = t.optString("id");
@@ -648,7 +810,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         put(p, "expectedTurnId", mTurnId);
         mClient.request("turn/steer", p, (r, e) -> {
             if (r != null) return;
-            if (mTurnId == null) startTurn(u); // the turn ended in between: start a new one
+            if (mTurnId == null) startTurn(u, false); // the turn ended in between: start a new one
             else failed(u, e);
         });
     }
@@ -657,17 +819,24 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mThreadId == null || mTurnId == null) return;
         JSONObject p = obj("threadId", mThreadId);
         put(p, "turnId", mTurnId);
-        mStatusText.setText("Stopping");
+        mStopping = true;
+        updateWorking();
         mClient.request("turn/interrupt", p, (r, e) -> {
-            if (e != null) toast("Could not stop: " + message(e));
+            if (e == null) return;
+            mStopping = false;
+            updateWorking();
+            toast("Could not stop: " + message(e));
         });
     }
 
-    private void failed(ChatItem u, JSONObject e) {
+    /** A request failed: u (the message it carried, if any) goes back into the box. */
+    void failed(ChatItem u, JSONObject e) {
         mAwaiting = false;
-        mTranscript.remove(u);
-        if (mComposer.mInput.getText().length() == 0) mComposer.mInput.setText(u.text);
-        mTranscript.notice("Not sent: " + message(e), true);
+        if (u != null) {
+            mTranscript.remove(u);
+            if (mComposer.mInput.getText().length() == 0) mComposer.mInput.setText(u.text);
+        }
+        mTranscript.notice((u != null ? "Not sent: " : "") + message(e), true);
         updateWorking();
     }
 
@@ -707,6 +876,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     private String currentActivity() {
+        if (mStopping) return "Stopping…";
+        if (mRetry != null) return mRetry;
         if (mTurnId == null) return "Sending…";
         for (ChatItem c : mTranscript.mItems) {
             if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) return "Waiting for you";
@@ -893,6 +1064,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mStatusBar = status;
         chat.addView(status, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        mSlash = new SlashCommands(this);
         mComposer = new Composer(this);
         chat.addView(mComposer.mView, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 

@@ -53,6 +53,34 @@ public final class CodexOverlay {
         } catch (Exception ignored) {}
     }
 
+    private static final String SKILL_MARK = "abrax-managed:";
+    private static final String[] SKILLS = { "past-chats" };
+
+    /** Our Codex skills (shipped in share/cdxlab/skills) go to ~/.agents/skills/abrax-NAME,
+     *  where Codex finds user skills. Refreshed while they carry our marker line; once the
+     *  user deletes it, the file is theirs and left alone. */
+    public static void installSkills() {
+        for (String name : SKILLS) {
+            File src = new File(prefix() + "/share/cdxlab/skills/" + name + "/SKILL.md");
+            String want = readText(src);
+            if (want.isEmpty()) continue;
+            File dest = new File(home() + "/.agents/skills/abrax-" + name + "/SKILL.md");
+            if (dest.exists()) {
+                String now = readText(dest);
+                if (now.equals(want) || !now.contains(SKILL_MARK)) continue;
+            }
+            File dir = dest.getParentFile();
+            if (dir != null && !dir.isDirectory() && !dir.mkdirs()) continue;
+            File tmp = new File(dest.getPath() + ".cdxlab-new");
+            try (OutputStream out = new FileOutputStream(tmp)) {
+                out.write((want + "\n").getBytes(StandardCharsets.UTF_8));
+            } catch (Exception e) {
+                continue;
+            }
+            if (!tmp.renameTo(dest)) tmp.delete();
+        }
+    }
+
     private static File stampFile() { return new File(prefix() + "/var/lib/cdxlab/overlay.stamp"); }
 
     static String stampFor(Context ctx) {
@@ -111,6 +139,54 @@ public final class CodexOverlay {
         try (OutputStream out = new FileOutputStream(stamp)) {
             out.write(stampFor(ctx).getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    private static final Object PACKAGES_LOCK = new Object();
+
+    public static String sshdPath() { return prefix() + "/bin/sshd"; }
+
+    /**
+     * The Termux packages the APK carries in var/cache/cdxlab/debs (openssh and the libraries
+     * the bootstrap lacks), installed with dpkg so their maintainer scripts run (host keys) and
+     * apt knows them. Runs after each APK update, and on any start while sshd is missing; a
+     * newer copy from pkg upgrade is never downgraded. Output: var/log/cdxlab-packages.log.
+     */
+    public static void installPackagesAsync(Context ctx) {
+        final Context app = ctx.getApplicationContext();
+        new Thread(() -> {
+            synchronized (PACKAGES_LOCK) {
+                File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
+                if (debs == null || debs.length == 0) return;
+                File stamp = new File(prefix() + "/var/lib/cdxlab/packages.stamp");
+                String want = stampFor(app);
+                if (want.equals(readText(stamp)) && new File(sshdPath()).canExecute()) return;
+                List<String> cmd = new ArrayList<>();
+                cmd.add(prefix() + "/bin/dpkg");
+                cmd.add("--install");
+                cmd.add("--skip-same-version");
+                cmd.add("--refuse-downgrade");
+                for (File f : debs) cmd.add(f.getPath());
+                File log = new File(prefix() + "/var/log/cdxlab-packages.log");
+                try {
+                    File lp = log.getParentFile();
+                    if (lp != null) lp.mkdirs();
+                    ProcessBuilder pb = new ProcessBuilder(cmd).directory(new File(home()))
+                        .redirectErrorStream(true).redirectOutput(log);
+                    pb.environment().clear();
+                    pb.environment().putAll(environment(app));
+                    Process p = pb.start();
+                    p.getOutputStream().close();
+                    p.waitFor();
+                } catch (Exception ignored) {
+                    return;
+                }
+                // Written even when dpkg complains (a refused downgrade is not a failure); a
+                // missing sshd still brings it back on the next start.
+                try (OutputStream out = new FileOutputStream(stamp)) {
+                    out.write(want.getBytes(StandardCharsets.UTF_8));
+                } catch (Exception ignored) {}
+            }
+        }, "cdxlab-packages").start();
     }
 
     /** Termux's own shell environment, plus the termux-exec preload a login shell would set. */

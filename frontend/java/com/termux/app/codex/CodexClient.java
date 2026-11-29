@@ -150,6 +150,7 @@ public final class CodexClient {
             }
             mPending.clear();
             mProcess = null;
+            mStdin = null; // later requests fail at once instead of writing into a dead pipe
             setState(State.EXITED, "Codex stopped (exit " + exit + ")");
         });
     }

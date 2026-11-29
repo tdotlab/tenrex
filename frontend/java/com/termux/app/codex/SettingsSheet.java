@@ -8,6 +8,8 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.io.File;
+
 import static com.termux.app.codex.Sheets.sheet;
 import static com.termux.app.codex.Sheets.sheetBody;
 import static com.termux.app.codex.Sheets.sheetRow;
@@ -72,6 +74,8 @@ final class SettingsSheet {
                 d.dismiss();
                 mActivity.openTerminalSettings();
             });
+            sheetSection(list, "SSH");
+            sshRow(list, render[0]);
             sheetSection(list, "ACCOUNT");
             sheetRow(list, "Sign out", "Removes the saved Codex login from this app", false, true, v -> { d.dismiss(); mActivity.mSignIn.signOut(); });
             TextView ver = Ui.text(mActivity, 12, Ui.FAINT);
@@ -81,6 +85,87 @@ final class SettingsSheet {
         };
         render[0].run();
         d.show();
+    }
+
+    // ------------------------------------------------------------------ SSH server
+
+    static final int SSH_PORT = 8023; // also in etc/ssh/sshd_config.d/cdxlab.conf
+
+    /** The running sshd's pid from its pid file, or 0. */
+    private static int sshdPid() {
+        String t = CodexOverlay.readText(new File(CodexOverlay.prefix() + "/var/run/sshd.pid"));
+        try {
+            int pid = Integer.parseInt(t.trim());
+            return new File("/proc/" + pid).exists() ? pid : 0;
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private void sshRow(LinearLayout list, Runnable render) {
+        if (!new File(CodexOverlay.sshdPath()).canExecute()) {
+            settingRow(list, "SSH server", "Being installed; open Settings again in a minute", "…", null);
+            return;
+        }
+        final int pid = sshdPid();
+        String hint = pid != 0
+            ? "ssh -p " + SSH_PORT + " " + userName() + "@" + wifiAddress()
+            : "Port " + SSH_PORT + ". Log in with a key in ~/.ssh/authorized_keys, or set a password with passwd in the terminal";
+        settingRow(list, "SSH server", hint, pid != 0 ? "on" : "off", v -> {
+            v.setEnabled(false);
+            final android.content.Context app = mActivity.getApplicationContext();
+            new Thread(() -> {
+                if (pid != 0) {
+                    try { android.system.Os.kill(pid, android.system.OsConstants.SIGTERM); } catch (Exception ignored) {}
+                } else {
+                    try {
+                        ProcessBuilder pb = new ProcessBuilder(CodexOverlay.sshdPath())
+                            .directory(new File(CodexOverlay.home())).redirectErrorStream(true);
+                        pb.environment().clear();
+                        pb.environment().putAll(CodexOverlay.environment(app));
+                        Process p = pb.start();
+                        p.getOutputStream().close();
+                        String out = readAll(p.getInputStream());
+                        if (p.waitFor() != 0 && !out.isEmpty()) mActivity.mMain.post(() -> mActivity.toast("sshd: " + out));
+                    } catch (Exception e) {
+                        final String m = String.valueOf(e.getMessage());
+                        mActivity.mMain.post(() -> mActivity.toast("Could not start sshd: " + m));
+                    }
+                }
+                // sshd writes its pid file after it forks; give it a moment either way.
+                try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+                mActivity.mMain.post(render);
+            }, "cdxlab-sshd").start();
+        });
+    }
+
+    private static String readAll(java.io.InputStream in) throws java.io.IOException {
+        java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) > 0) b.write(buf, 0, n);
+        return b.toString("UTF-8").trim();
+    }
+
+    private static String userName() {
+        // Android names app users u<user>_a<app> (getpwuid is not public API). Termux's sshd
+        // takes any name, so this only makes the hint look like the real one.
+        int uid = android.os.Process.myUid();
+        int app = uid % 100000;
+        return app >= 10000 ? "u" + (uid / 100000) + "_a" + (app - 10000) : "user";
+    }
+
+    /** The first site-local IPv4 address (Wi-Fi, usually), or a placeholder. */
+    private static String wifiAddress() {
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) return a.getHostAddress();
+                }
+            }
+        } catch (Exception ignored) {}
+        return "<phone-ip>";
     }
 
     private void settingRow(LinearLayout parent, String label, String hint, String value, View.OnClickListener l) {
@@ -104,7 +189,7 @@ final class SettingsSheet {
         if (!"›".equals(value)) v.setBackground(Ui.round(mActivity, Ui.SURFACE2, 12, 0));
         row.addView(v);
         Ui.margins(v, dp(12), 0, 0, 0);
-        row.setOnClickListener(l);
+        if (l != null) row.setOnClickListener(l);
         parent.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 }

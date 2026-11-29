@@ -21,6 +21,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -543,6 +544,8 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 JSONArray opts = q.optJSONArray("options");
                 final boolean single = qs.length() == 1;
                 if (opts != null) {
+                    // With several questions a tap picks; the picked option stays bright, the rest dim.
+                    final List<TextView> choices = new ArrayList<>();
                     for (int j = 0; j < opts.length(); j++) {
                         JSONObject o = opts.optJSONObject(j);
                         if (o == null) continue;
@@ -551,10 +554,11 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                         b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
                         box.addView(b, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                         Ui.margins(b, 0, 0, 0, Ui.dp(mCtx, 6));
+                        choices.add(b);
                         b.setOnClickListener(v -> {
                             put(answers, q.optString("id"), label);
-                            if (single) mActions.onAnswer(item, answers);
-                            else v.setAlpha(0.5f);
+                            if (single) { mActions.onAnswer(item, answers); return; }
+                            for (TextView other : choices) other.setAlpha(other == v ? 1f : 0.4f);
                         });
                     }
                 }

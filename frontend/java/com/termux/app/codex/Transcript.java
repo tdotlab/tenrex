@@ -330,11 +330,16 @@ final class Transcript {
         mPlanTurn = null;
     }
 
+    /** Drops a row and every reference to it, so a later event with its id makes a new one. */
     void remove(ChatItem c) {
+        if (c.id != null && mById.get(c.id) == c) mById.remove(c.id);
+        mDirty.remove(c);
+        if (c == mPlanItem) { mPlanItem = null; mPlanTurn = null; }
         int i = mItems.indexOf(c);
         if (i >= 0) {
             mItems.remove(i);
-            mAdapter.notifyItemRemoved(i);
+            if (!mBulk) mAdapter.notifyItemRemoved(i);
         }
+        mActivity.updateEmpty();
     }
 }
