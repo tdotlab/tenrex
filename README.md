@@ -7,13 +7,14 @@ repository: `tdotlab/codex-lab`. Codex source changes live as commits in
 
 ## Status
 
-2026-11-28, label "Codex Lab", no Codex inside. APKs and bootstraps are not in Git.
+2026-11-28, label "Codex Lab", no Codex inside. Both include `proot-distro`; package name,
+ABI, signature (32-bit) and embedded bootstrap checked. Neither has been installed or run.
+APKs and bootstraps are not in Git.
 
-- `codexlab-arm64-debug.apk` (154 MB, `arm64-v8a` only, includes `proot-distro`; SHA-256
-  `65451780...d0bc2`, bootstrap `bootstrap-aarch64.zip` `98476298...3e1a74`). Package name,
-  ABI, label and embedded bootstrap checked. Never installed or run.
-- `codexlab-armv7-debug.apk` here is still the first build without `proot-distro` (SHA-256
-  `9a229ae2...8f42bf`, bootstrap `414801e9...04bef`). A rebuild with it is in progress.
+| File | Size | APK SHA-256 | Bootstrap SHA-256 |
+| --- | --- | --- | --- |
+| `codexlab-arm64-debug.apk` (`arm64-v8a`) | 154 MB | `65451780...d0bc2` | `bootstrap-aarch64.zip` `98476298...3e1a74` |
+| `codexlab-armv7-debug.apk` (`armeabi-v7a`) | 148 MB | `3150c19a...f257ed` | `bootstrap-arm.zip` `0b9e65d2...41f3` |
 
 ## Build
 
@@ -48,6 +49,10 @@ branch on a fresh clone), embeds the bootstrap and builds a debug APK signed wit
 public test key. The only `com.termux` names left in the code are the third-party
 `termux-am-library` classes. Log: `/home/builder/app.log`; output:
 `termux-app/app/build/outputs/apk/debug/` in the builder.
+
+It deletes `app/build` first and then checks that the APK contains the bootstrap: the native
+build does not notice a changed bootstrap file, and one rebuild on 2026-11-28 silently
+produced the previous APK.
 
 ## Remaining
 

@@ -62,5 +62,14 @@ if grep -rInP 'com\.termux(?!:termux-am-library|\.am\b|\.termuxam)|"com/termux/|
     exit 1
 fi
 
+# The native build does not notice a changed .incbin file and would keep an old bootstrap.
+rm -rf app/build app/.cxx
 ./gradlew --no-daemon --console=plain :app:assembleDebug
+python3 - app/build/outputs/apk/debug/*"$ABI".apk "lib/$ABI/libtermux-bootstrap.so" "$BOOTSTRAP" <<'PY'
+import sys, zipfile
+apk, lib, bootstrap = sys.argv[1:]
+if open(bootstrap, "rb").read() not in zipfile.ZipFile(apk).read(lib):
+    sys.exit("APK does not contain " + bootstrap)
+print("bootstrap embedded:", bootstrap)
+PY
 ls -l app/build/outputs/apk/debug/
