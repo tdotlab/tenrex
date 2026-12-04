@@ -149,6 +149,20 @@ ARCH=arm bash run.sh                     # bootstrap packages, hours
 VERSION=0.7 bash build-both.sh           # both bootstraps, then both APKs
 ```
 
+### GitHub Actions
+
+The desktop builder is out of service since 2026-12-04, so builds now come from GitHub Actions. The
+public `tdotlab/codex-logged-in-armv7` repo (free minutes) builds the heavy parts and publishes
+them as untested prereleases: `ci-bootstrap-<commit>` (both bootstrap zips, compiled from source
+in three chained stages of under 5 h each) and `ci-codex-<version>-<revision>-<commit>` (the armv7
+Codex). Its `bootstrap/bootstrap.sh` is a copy of this repo's, with `PKG` defaulting to
+`com.cdxlab`; keep the two in step. Here, `.github/workflows/apk.yml` only assembles the APKs:
+it downloads the release assets named in `ci/apk.env`, takes the arm64 Codex from Termux's own
+package (0.174.0, pinned by SHA-256), retargets both binaries, and runs `run-app.sh` in the
+builder image. A push to `ci/apk.env` or the app sources builds both APKs as artifacts; a manual
+run also publishes them as prerelease `tenrex-<version>`. CI has no armv7 code-mode host, so those
+APKs fall back to direct tools.
+
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
 existing file. `LAB_VERSION` (major.minor[.patch], default 0.7) sets `versionName` `0.118.0+lab.<v>`
@@ -156,8 +170,9 @@ and a rising `versionCode` (1180000 + major*10000 + minor*100 + patch; builds up
 118000 + major*100 + minor, all lower). Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
 
 `payload/` (gitignored) holds the four binaries, stripped and already rewritten for
-`com.cdxlab` with `retarget.py`: `codex-aarch64` (Termux's 0.172.0 package),
-`codex-armv7` (ours), and `codex-code-mode-host-{aarch64,armv7}`.
+`com.cdxlab` with `retarget.py`: `codex-aarch64` (Termux's package), `codex-armv7` (ours),
+and `codex-code-mode-host-{aarch64,armv7}`. The code-mode hosts are optional; without one,
+Codex uses direct tools.
 
 `run.sh` creates the `cdxlab-builder` container, starts `bootstrap.sh` inside it detached,
 then waits. Stopping the wait leaves the compile running. Log: `/home/builder/bootstrap.log`;
