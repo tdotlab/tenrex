@@ -48,6 +48,12 @@ PY
 sed -i 's/^\([[:space:]]*\)PACKAGES+=("bzip2")$/\1PACKAGES+=("libbz2")/' scripts/build-bootstraps.sh
 grep -q 'PACKAGES+=("libbz2")' scripts/build-bootstraps.sh
 
+# nano-editor.org stopped answering GitHub's runners (2026-12-04), and its dist/latest/ path
+# drops each release when the next one ships. GNU hosts the same tarball; the recipe's
+# SHA256 still checks it.
+sed -i 's|^TERMUX_PKG_SRCURL="https://nano-editor.org/dist/latest/|TERMUX_PKG_SRCURL="https://ftp.gnu.org/gnu/nano/|' packages/nano/build.sh
+grep -q '^TERMUX_PKG_SRCURL="https://ftp.gnu.org/gnu/nano/' packages/nano/build.sh
+
 # termux-tools' configure reads the app paths from the environment and otherwise
 # assumes com.termux; upstream never exports them, so a renamed build must.
 tools=packages/termux-tools/build.sh
