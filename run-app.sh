@@ -23,9 +23,11 @@ else
     docker exec "$NAME" rm -rf /home/builder/cdxlab-frontend /home/builder/cdxlab-payload
     docker cp "$HERE/frontend" "$NAME:/home/builder/cdxlab-frontend"
     docker exec "$NAME" mkdir -p /home/builder/cdxlab-payload
-    for f in codex codex-code-mode-host; do
-        docker cp "$HERE/payload/$f-$CARCH" "$NAME:/home/builder/cdxlab-payload/$f-$CARCH"
-    done
+    docker cp "$HERE/payload/codex-$CARCH" "$NAME:/home/builder/cdxlab-payload/codex-$CARCH"
+    # Optional: without it Codex falls back to direct tools (patch 07 of the armv7 build).
+    if [ -f "$HERE/payload/codex-code-mode-host-$CARCH" ]; then
+        docker cp "$HERE/payload/codex-code-mode-host-$CARCH" "$NAME:/home/builder/cdxlab-payload/"
+    fi
     # Extra Termux packages (fetch-debs.py), installed with dpkg on first launch.
     [ -d "$HERE/payload/debs-$ARCH" ] || { echo "payload/debs-$ARCH missing: run fetch-debs.py $ARCH" >&2; exit 1; }
     docker cp "$HERE/payload/debs-$ARCH" "$NAME:/home/builder/cdxlab-payload/debs"

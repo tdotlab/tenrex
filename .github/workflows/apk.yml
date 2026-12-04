@@ -1,0 +1,135 @@
+# Builds the Tenrex APKs (armv7 and arm64) from published inputs: the bootstraps and the
+# armv7 Codex come from prereleases of the public tdotlab/codex-logged-in-armv7, the arm64
+# Codex from Termux's repository. Defaults are in ci/apk.env. Manual runs publish a
+# prerelease tenrex-<version> here; push runs only keep the APKs as workflow artifacts.
+name: APK
+on:
+  workflow_dispatch:
+    inputs:
+      lab_version: {description: 'LAB_VERSION, e.g. 0.7.1 (blank: ci/apk.env)', default: ''}
+      bootstrap_tag: {description: 'ci-bootstrap-* tag (blank: ci/apk.env)', default: ''}
+      codex_armv7_tag: {description: 'armv7 Codex release tag (blank: ci/apk.env)', default: ''}
+  push:
+    paths:
+      - ci/apk.env
+      - frontend/**
+      - build-app.sh
+      - run-app.sh
+      - fetch-debs.py
+      - .github/workflows/apk.yml
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm, label: armv7, carch: armv7}
+          - {arch: aarch64, label: arm64, carch: aarch64}
+    env:
+      ARCH: ${{ matrix.arch }}
+      GH_TOKEN: ${{ github.token }}
+      PUBLIC: tdotlab/codex-logged-in-armv7
+      TERMUX_REPO: https://packages.termux.dev/apt/termux-main
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Inputs
+        run: |
+          set -a; . ci/apk.env; set +a
+          [ -z "${{ inputs.lab_version }}" ] || LAB_VERSION="${{ inputs.lab_version }}"
+          [ -z "${{ inputs.bootstrap_tag }}" ] || BOOTSTRAP_TAG="${{ inputs.bootstrap_tag }}"
+          [ -z "${{ inputs.codex_armv7_tag }}" ] || CODEX_ARMV7_TAG="${{ inputs.codex_armv7_tag }}"
+          for v in LAB_VERSION BOOTSTRAP_TAG CODEX_ARMV7_TAG CODEX_AARCH64_DEB CODEX_AARCH64_SHA256; do
+            echo "$v=${!v}" | tee -a "$GITHUB_ENV"
+          done
+
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/.ghcup
+
+      - name: Bootstrap
+        run: |
+          gh release download "$BOOTSTRAP_TAG" -R "$PUBLIC" -p "bootstrap-$ARCH.zip"
+          sha256sum "bootstrap-$ARCH.zip"
+          unzip -l "bootstrap-$ARCH.zip" | tail -1
+
+      - name: Codex
+        run: |
+          mkdir -p payload
+          if [ "$ARCH" = arm ]; then
+            gh release download "$CODEX_ARMV7_TAG" -R "$PUBLIC" -p codex -D /tmp/codex
+            cp /tmp/codex/codex payload/codex-armv7
+          else
+            curl -fsSLo /tmp/codex.deb "$TERMUX_REPO/$CODEX_AARCH64_DEB"
+            echo "$CODEX_AARCH64_SHA256  /tmp/codex.deb" | sha256sum -c
+            dpkg-deb -x /tmp/codex.deb /tmp/codex
+            for f in codex codex-code-mode-host; do
+              cp "/tmp/codex/data/data/com.termux/files/usr/bin/$f" "payload/$f-aarch64"
+            done
+          fi
+          chmod 755 payload/*
+          python3 frontend/prefix/libexec/cdxlab/retarget.py payload/codex*
+          file payload/codex*
+          if grep -c --binary-files=text '/data/data/com.termux' payload/codex*; then
+            echo "::error::com.termux paths left in the Codex binaries"; exit 1
+          fi
+          sha256sum payload/codex*
+
+      - name: Extra packages (OpenSSH)
+        run: python3 fetch-debs.py "$ARCH"
+
+      - name: Builder
+        run: |
+          docker pull -q ghcr.io/termux/package-builder:latest
+          docker volume create --label scratch=cdxlab cdxlab-work >/dev/null
+          docker run -d --init --name cdxlab-builder --label scratch=cdxlab \
+            -v cdxlab-work:/home/builder/termux-packages ghcr.io/termux/package-builder:latest sleep infinity >/dev/null
+          docker exec -u root cdxlab-builder chown builder:builder /home/builder/termux-packages
+          docker cp "bootstrap-$ARCH.zip" "cdxlab-builder:/home/builder/termux-packages/bootstrap-$ARCH.zip"
+          docker exec -u root cdxlab-builder chown builder:builder "/home/builder/termux-packages/bootstrap-$ARCH.zip"
+
+      - name: APK
+        run: |
+          OUT="tenrex-$LAB_VERSION-${{ matrix.label }}.apk" bash run-app.sh
+          echo "APK=tenrex-$LAB_VERSION-${{ matrix.label }}.apk" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tenrex-${{ matrix.label }}
+          path: ${{ env.APK }}
+          compression-level: 0
+
+      - name: Build log on failure
+        if: failure()
+        run: docker exec cdxlab-builder tail -n 200 /home/builder/app.log || true
+
+  release:
+    if: github.event_name == 'workflow_dispatch'
+    needs: apk
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {pattern: tenrex-*, merge-multiple: true, path: out}
+      - name: Prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -a; . ci/apk.env; set +a
+          [ -z "${{ inputs.lab_version }}" ] || LAB_VERSION="${{ inputs.lab_version }}"
+          [ -z "${{ inputs.bootstrap_tag }}" ] || BOOTSTRAP_TAG="${{ inputs.bootstrap_tag }}"
+          [ -z "${{ inputs.codex_armv7_tag }}" ] || CODEX_ARMV7_TAG="${{ inputs.codex_armv7_tag }}"
+          cd out && sha256sum *.apk | tee SHA256SUMS
+          tag="tenrex-$LAB_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::error::release $tag exists; APKs are never replaced, pick another version"; exit 1
+          fi
+          printf 'Built by the APK workflow, not tested on a phone.\n\nBootstrap: %s\narmv7 Codex: %s\narm64 Codex: %s\nRun: %s\n\n```\n%s\n```\n' \
+            "$BOOTSTRAP_TAG" "$CODEX_ARMV7_TAG" "$CODEX_AARCH64_DEB" \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$(cat SHA256SUMS)" > notes.md
+          gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Tenrex $LAB_VERSION (untested)" \
+            --notes-file notes.md ./*.apk SHA256SUMS

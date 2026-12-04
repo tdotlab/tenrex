@@ -98,7 +98,11 @@ A=app/src/main/assets/cdxlab
 rm -rf "$A"
 mkdir -p "$A/prefix/bin"
 cp "$PAYLOAD/codex-$CARCH" "$A/prefix/bin/codex"
-cp "$PAYLOAD/codex-code-mode-host-$CARCH" "$A/prefix/bin/codex-code-mode-host"
+if [ -f "$PAYLOAD/codex-code-mode-host-$CARCH" ]; then
+    cp "$PAYLOAD/codex-code-mode-host-$CARCH" "$A/prefix/bin/codex-code-mode-host"
+else
+    echo "warning: no codex-code-mode-host for $CARCH; code mode falls back to direct tools"
+fi
 cp -r "$FRONT/prefix/." "$A/prefix/"
 mkdir -p "$A/prefix/var/cache/cdxlab/debs"
 cp "$PAYLOAD"/debs/*.deb "$A/prefix/var/cache/cdxlab/debs/"
