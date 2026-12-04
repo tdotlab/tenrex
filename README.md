@@ -11,7 +11,8 @@ Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clon
 2026-12-04. The app is called Tenrex (T's pick; it was Abrax from 0.4 to 0.7). New APKs are named
 `tenrex-<version>-<arch>.apk`; the 0.6.1 and 0.7 ones built before the rename keep `abrax-`, and
 older ones `codexlab-`. The rename (launcher label, launcher icon, welcome text, Codex client
-name, skill folder) is in the source but not yet in any built APK. Versions: a minor number
+name, skill folder) is in the source and compiles (checked 2026-12-04 in a cloud builder: arm64 only,
+with a stand-in bootstrap and stand-in Codex binaries, so that APK is not usable). No real APK has the rename yet. Versions: a minor number
 (0.7) marks a build worth keeping; small iterations between them are patch builds (0.6.1,
 0.6.2).
 
