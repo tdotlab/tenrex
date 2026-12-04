@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make TermuxActivity the one Abrax activity: the chat and the terminal as two tabs.
+"""Make TermuxActivity the one Tenrex activity: the chat and the terminal as two tabs.
 
 TermuxActivity becomes a subclass of codex/CodexChatActivity. Its own layout (the terminal and
 extra keys) is moved into the chat's tab stack by installChat(), and the hooks the chat needs are
@@ -45,14 +45,14 @@ patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/prefer
 # The header already names the session; no toast on every switch.
 patch_file("app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java", [
     ("        if (!mActivity.getProperties().areTerminalSessionChangeToastsDisabled()) {",
-     "        if (false) { // Abrax: the header shows the session"),
+     "        if (false) { // Tenrex: the header shows the session"),
 ])
 
 # Extra keys: one slim row instead of two. HOME, END, PGUP and PGDN move to swipe-up popups on
 # the arrows, | and ~ on - and /. An extra-keys line in termux.properties still overrides.
 patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java", [
     ("""    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','/',{key: '-', popup: '|'},'HOME','UP','END','PGUP'], ['TAB','CTRL','ALT','LEFT','DOWN','RIGHT','PGDN']]"; // Double row""",
-     """    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','TAB','CTRL','ALT',{key: '-', popup: '|'},{key: '/', popup: '~'},{key: 'LEFT', popup: 'HOME'},{key: 'DOWN', popup: 'PGDN'},{key: 'UP', popup: 'PGUP'},{key: 'RIGHT', popup: 'END'}]]"; // Abrax: single row"""),
+     """    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','TAB','CTRL','ALT',{key: '-', popup: '|'},{key: '/', popup: '~'},{key: 'LEFT', popup: 'HOME'},{key: 'DOWN', popup: 'PGDN'},{key: 'UP', popup: 'PGUP'},{key: 'RIGHT', popup: 'END'}]]"; // Tenrex: single row"""),
 ])
 
 # A row is 34dp instead of 37.5dp.
@@ -72,7 +72,7 @@ patch_file("app/src/main/java/com/termux/app/terminal/io/TerminalToolbarViewPage
     ("""        public int getCount() {
             return 2;""",
      """        public int getCount() {
-            return 1; // Abrax: no swipe to the text-input page"""),
+            return 1; // Tenrex: no swipe to the text-input page"""),
 ])
 
 # Key labels at 12sp instead of the button style's 14sp.
@@ -113,7 +113,7 @@ sub("""        setToggleKeyboardView();
         registerForContextMenu(mTerminalView);
 """, """        setToggleKeyboardView();
 
-        abraxStyleTerminal();
+        tenrexStyleTerminal();
 
         registerForContextMenu(mTerminalView);
 """)
@@ -140,7 +140,7 @@ sub("""            Logger.showToast(this,
             mIsInvalidState = true;
             return;
         }
-""", """            mAbraxServicePending = true;
+""", """            mTenrexServicePending = true;
         }
 """)
 sub("""        Logger.logVerbose(LOG_TAG, "onResume");
@@ -150,7 +150,7 @@ sub("""        Logger.logVerbose(LOG_TAG, "onResume");
 
         if (mIsInvalidState) return;
 
-        if (mAbraxServicePending) abraxBindService();
+        if (mTenrexServicePending) tenrexBindService();
 """)
 
 # 3. One bootstrap run, shared with the chat.
@@ -173,7 +173,7 @@ sub("""    @SuppressLint("RtlHardcoded")
 sub("""    public void finishActivityIfNotFinishing() {
         // prevent duplicate calls to finish() if called from multiple places
 """, """    public void finishActivityIfNotFinishing() {
-        // Abrax: the chat lives here too. With the last session gone (and the service not
+        // Tenrex: the chat lives here too. With the last session gone (and the service not
         // stopping), show the chat; the terminal tab starts a new session when it is opened.
         if (mTermuxService != null && !mTermuxService.wantsToStop()
                 && mTermuxService.isTermuxSessionsEmpty() && !isFinishing()) {
@@ -193,23 +193,23 @@ sub("""    public void termuxSessionListNotifyUpdated() {
 
 # 7. The hooks.
 HOOKS = r'''
-    // ------------------------------------------------------------------ Abrax chat hooks
+    // ------------------------------------------------------------------ Tenrex chat hooks
 
-    private boolean mAbraxBootstrapRunning, mAbraxBootstrapDone;
-    private final java.util.ArrayList<Runnable> mAbraxBootstrapWaiters = new java.util.ArrayList<>();
+    private boolean mTenrexBootstrapRunning, mTenrexBootstrapDone;
+    private final java.util.ArrayList<Runnable> mTenrexBootstrapWaiters = new java.util.ArrayList<>();
 
     /** The installer runs once; the chat and the first terminal session both wait for it. */
     @Override
     protected void ensureBootstrap(Runnable done) {
-        if (mAbraxBootstrapDone) { done.run(); return; }
-        mAbraxBootstrapWaiters.add(done);
-        if (mAbraxBootstrapRunning) return;
-        mAbraxBootstrapRunning = true;
+        if (mTenrexBootstrapDone) { done.run(); return; }
+        mTenrexBootstrapWaiters.add(done);
+        if (mTenrexBootstrapRunning) return;
+        mTenrexBootstrapRunning = true;
         TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-            mAbraxBootstrapRunning = false;
-            mAbraxBootstrapDone = true;
-            java.util.ArrayList<Runnable> waiters = new java.util.ArrayList<>(mAbraxBootstrapWaiters);
-            mAbraxBootstrapWaiters.clear();
+            mTenrexBootstrapRunning = false;
+            mTenrexBootstrapDone = true;
+            java.util.ArrayList<Runnable> waiters = new java.util.ArrayList<>(mTenrexBootstrapWaiters);
+            mTenrexBootstrapWaiters.clear();
             for (Runnable r : waiters) r.run();
         });
     }
@@ -240,23 +240,23 @@ HOOKS = r'''
         return t == null || t.isEmpty() ? where : where + "  ·  " + t;
     }
 
-    private boolean mAbraxServicePending;
+    private boolean mTenrexServicePending;
 
     /** The service start onCreate could not make from the background. */
-    private void abraxBindService() {
+    private void tenrexBindService() {
         try {
             Intent serviceIntent = new Intent(this, TermuxService.class);
             startService(serviceIntent);
-            if (bindService(serviceIntent, this, 0)) mAbraxServicePending = false;
+            if (bindService(serviceIntent, this, 0)) mTenrexServicePending = false;
         } catch (Exception e) {
             Logger.logStackTraceWithMessage(LOG_TAG, "TermuxActivity: TermuxService still not started", e);
         }
     }
 
-    private boolean mAbraxRedirecting;
+    private boolean mTenrexRedirecting;
 
     /** Colours around the terminal, and Termux's own drawer replaced by the chat's. */
-    private void abraxStyleTerminal() {
+    private void tenrexStyleTerminal() {
         androidx.viewpager.widget.ViewPager keys = getTerminalToolbarViewPager();
         if (keys != null) keys.setBackgroundColor(0xFF181818);
         View left = findViewById(R.id.left_drawer);
@@ -270,19 +270,19 @@ HOOKS = r'''
         termuxDrawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
             @Override
             public void onDrawerSlide(View drawerView, float offset) {
-                if (offset <= 0 || mAbraxRedirecting) return;
-                mAbraxRedirecting = true;
+                if (offset <= 0 || mTenrexRedirecting) return;
+                mTenrexRedirecting = true;
                 termuxDrawer.post(() -> {
                     termuxDrawer.closeDrawer(Gravity.LEFT, false);
                     termuxDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-                    mAbraxRedirecting = false;
+                    mTenrexRedirecting = false;
                     openAppDrawer();
                 });
             }
         });
     }
 
-    private TerminalSession abraxSession(int i) {
+    private TerminalSession tenrexSession(int i) {
         if (mTermuxService == null || mTermuxService.getTermuxSession(i) == null) return null;
         return mTermuxService.getTermuxSession(i).getTerminalSession();
     }
@@ -300,14 +300,14 @@ HOOKS = r'''
 
     @Override
     protected String terminalSessionLabel(int i) {
-        TerminalSession s = abraxSession(i);
+        TerminalSession s = tenrexSession(i);
         if (s != null && s.mSessionName != null && !s.mSessionName.isEmpty()) return s.mSessionName;
         return "Terminal " + (i + 1);
     }
 
     @Override
     protected String terminalSessionDetail(int i) {
-        TerminalSession s = abraxSession(i);
+        TerminalSession s = tenrexSession(i);
         if (s == null) return null;
         if (!s.isRunning()) return "finished";
         return s.getTitle();
@@ -315,14 +315,14 @@ HOOKS = r'''
 
     @Override
     protected void switchTerminalSession(int i) {
-        TerminalSession s = abraxSession(i);
+        TerminalSession s = tenrexSession(i);
         if (s != null) mTermuxTerminalSessionActivityClient.setCurrentSession(s);
     }
 
     /** Kills what runs in it, waits for the exit, then removes it (Termux keeps exited sessions). */
     @Override
     protected void closeTerminalSession(int i) {
-        final TerminalSession s = abraxSession(i);
+        final TerminalSession s = tenrexSession(i);
         if (s == null) return;
         s.finishIfRunning();
         final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -340,7 +340,7 @@ HOOKS = r'''
 
     @Override
     protected void renameTerminalSession(int i, String name) {
-        TerminalSession s = abraxSession(i);
+        TerminalSession s = tenrexSession(i);
         if (s == null) return;
         s.mSessionName = name == null || name.isEmpty() ? null : name;
         if (mTermuxService != null && mTermuxService.getTermuxSessionForTerminalSession(s) != null)

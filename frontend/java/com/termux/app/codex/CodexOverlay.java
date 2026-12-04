@@ -36,7 +36,7 @@ public final class CodexOverlay {
     public static String codexPath() { return prefix() + "/bin/codex"; }
 
     // Lines under 40 columns, so a phone at a large font does not wrap them.
-    static final String MOTD = "\nAbrax terminal.\n\nPackages, from Termux's repositories:\n"
+    static final String MOTD = "\nTenrex terminal.\n\nPackages, from Termux's repositories:\n"
         + "  pkg search <query>\n  pkg install <package>\n  pkg upgrade\n\n";
 
     /** Termux's welcome (links to termux.dev, its community, donations) becomes a short one of
@@ -47,16 +47,19 @@ public final class CodexOverlay {
         File f = new File(prefix() + "/etc/motd");
         String now = readText(f);
         if (now == null || now.equals(MOTD.trim())) return;
-        if (!now.contains("termux.dev") && !now.startsWith("Abrax terminal.")) return;
+        if (!now.contains("termux.dev") && !now.startsWith("Tenrex terminal.")
+            && !now.startsWith("Abrax terminal.")) return;
         try (OutputStream out = new FileOutputStream(f)) {
             out.write(MOTD.getBytes(StandardCharsets.UTF_8));
         } catch (Exception ignored) {}
     }
 
-    private static final String SKILL_MARK = "abrax-managed:";
+    private static final String SKILL_MARK = "tenrex-managed:";
+    /** The app was called Abrax before the rename: a copy it installed is removed on update. */
+    private static final String OLD_SKILL_MARK = "abrax-managed:";
     private static final String[] SKILLS = { "past-chats" };
 
-    /** Our Codex skills (shipped in share/cdxlab/skills) go to ~/.agents/skills/abrax-NAME,
+    /** Our Codex skills (shipped in share/cdxlab/skills) go to ~/.agents/skills/tenrex-NAME,
      *  where Codex finds user skills. Refreshed while they carry our marker line; once the
      *  user deletes it, the file is theirs and left alone. */
     public static void installSkills() {
@@ -64,7 +67,13 @@ public final class CodexOverlay {
             File src = new File(prefix() + "/share/cdxlab/skills/" + name + "/SKILL.md");
             String want = readText(src);
             if (want.isEmpty()) continue;
-            File dest = new File(home() + "/.agents/skills/abrax-" + name + "/SKILL.md");
+            File old = new File(home() + "/.agents/skills/abrax-" + name + "/SKILL.md");
+            if (old.exists() && readText(old).contains(OLD_SKILL_MARK)) {
+                old.delete();
+                File oldDir = old.getParentFile();
+                if (oldDir != null) oldDir.delete();
+            }
+            File dest = new File(home() + "/.agents/skills/tenrex-" + name + "/SKILL.md");
             if (dest.exists()) {
                 String now = readText(dest);
                 if (now.equals(want) || !now.contains(SKILL_MARK)) continue;

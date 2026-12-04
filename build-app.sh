@@ -6,7 +6,7 @@ set -euo pipefail
 
 PKG=com.cdxlab
 LEAF=${PKG#com.}
-NAME="Abrax"
+NAME="Tenrex"
 ARCH=${ARCH:-aarch64}
 case $ARCH in
     aarch64) ABI=arm64-v8a ;;
@@ -51,7 +51,7 @@ grep -q "versionCode $lab_code" app/build.gradle
 FRONT=/home/builder/cdxlab-frontend
 PAYLOAD=/home/builder/cdxlab-payload
 cp -r "$FRONT/java/." app/src/main/java/
-cp -r "$FRONT/res/." app/src/main/res/   # the Abrax launcher icon
+cp -r "$FRONT/res/." app/src/main/res/   # the Tenrex launcher icon
 python3 "$FRONT/patch-termux.py" .
 python3 "$FRONT/patch-manifest.py" app/src/main/AndroidManifest.xml
 grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml

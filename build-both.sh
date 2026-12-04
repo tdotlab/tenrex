@@ -1,6 +1,6 @@
 #!/bin/bash
 # Host side (Git Bash). Rebuilds both bootstraps (hours), then both APKs, and copies them
-# here as abrax-$VERSION-<arch>.apk. Existing APKs are never replaced.
+# here as tenrex-$VERSION-<arch>.apk. Existing APKs are never replaced.
 # For an APK-only rebuild use run-app.sh directly.
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
@@ -9,7 +9,7 @@ NAME=cdxlab-builder
 VERSION=${VERSION:?set VERSION, e.g. VERSION=0.7}
 
 fetch() { # arch label
-    ARCH=$1 OUT="abrax-$VERSION-$2.apk" LAB_VERSION=$VERSION bash "$HERE/run-app.sh"
+    ARCH=$1 OUT="tenrex-$VERSION-$2.apk" LAB_VERSION=$VERSION bash "$HERE/run-app.sh"
     docker cp "$NAME:/home/builder/termux-packages/bootstrap-$1.zip" "$HERE/bootstrap-$1.zip"
 }
 

@@ -12,9 +12,10 @@ development itself. Built 2026-11-28 as the 0.3 APKs: a native chat over `codex 
 beside the full terminal (README, The app). 0.3 ran on T's S25; 0.4 (2026-11-29) merges
 the two into one activity with Chat and Terminal tabs.
 
-Names T has given (2026-11-29): the app is **Abrax** for now (launcher label from 0.4; the
-package stays `com.cdxlab` so it upgrades in place). **Lemux** is reserved for the future
-Hermes app, which stays out of this APK.
+Names T has given: the app is **Tenrex** (2026-12-04; it was Abrax, a working name, from 0.4
+to 0.7), spelled with an x on purpose, in the line of codex and termux. The package stays
+`com.cdxlab` so it upgrades in place. **Lemux** is the name for the future Hermes app, which
+stays out of this APK.
 
 Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
 `codex-armv7-source`. Checked that day: newest upstream tag `rust-v0.174.0-alpha.9`, our base.
@@ -28,9 +29,9 @@ Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
 ### Fixes and features waiting for the next version
 
 Collect them here; build only when T asks for a version (T, 2026-11-29: not one per bug).
-None waiting: the five listed after 0.6.1 (reload after an app-server restart, retried
-replies, OpenSSH on 8023, slash commands, searching past chats) went into 0.7 (README, The
-app).
+The rename to Tenrex is in the source (2026-12-04) and ships with the next build. The five
+listed after 0.6.1 (reload after an app-server restart, retried replies, OpenSSH on 8023,
+slash commands, searching past chats) went into 0.7 (README, The app); nothing else waits.
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 

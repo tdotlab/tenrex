@@ -8,9 +8,12 @@ Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clon
 
 ## Status
 
-2026-11-29. The app is called Abrax (T's pick, for now). APKs are named `abrax-<version>-<arch>.apk`
-from 0.6.1 on (older ones keep `codexlab-`). Versions: a minor number (0.7) marks a build worth
-keeping; small iterations between them are patch builds (0.6.1, 0.6.2).
+2026-12-04. The app is called Tenrex (T's pick; it was Abrax from 0.4 to 0.7). New APKs are named
+`tenrex-<version>-<arch>.apk`; the 0.6.1 and 0.7 ones built before the rename keep `abrax-`, and
+older ones `codexlab-`. The rename (launcher label, launcher icon, welcome text, Codex client
+name, skill folder) is in the source but not yet in any built APK. Versions: a minor number
+(0.7) marks a build worth keeping; small iterations between them are patch builds (0.6.1,
+0.6.2).
 
 0.7 is the batch T asked for after 0.6.1: chats reload after an app-server restart instead of
 failing with "thread not found", a retried reply no longer leaves its half-written text behind,
@@ -23,8 +26,8 @@ any live chat feature (restart reload, retry rows, chat slash commands, search w
 The armv7 0.7 APK waits on a rebuilt Codex (patches 11-14): its final link hung for over two
 hours after C: had filled up, and was stopped.
 
-0.6.1 adds the Abrax launcher icon (an A on a violet tile, the crossbar an amber cursor) in
-place of Termux's. 0.6 cut the extra-keys bar to one slim row that no longer swipes. 0.5 was
+0.6.1 added a launcher icon of its own in place of Termux's (an A on a violet tile, the crossbar an
+amber cursor; since the rename a T with an amber cursor as its top bar). 0.6 cut the extra-keys bar to one slim row that no longer swipes. 0.5 was
 T's 0.4 feedback: short labels ("Luna · Med"), a model sheet that fits and stays open, a
 Settings sheet (usage left or used), the folder chip cut to its name, and the terminal
 restyled with Termux's drawer replaced by ours. Each armv7 build was installed and tested on
@@ -100,9 +103,9 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   (unsandboxed, like everything here). An unknown `/word` is sent to Codex as text.
 - Past chats: a search field at the top of the drawer queries `thread/search` (titles and
   message text, with a snippet per hit). For Codex itself, `CodexOverlay.installSkills`
-  copies `prefix/share/cdxlab/skills/past-chats` to `~/.agents/skills/abrax-past-chats`,
+  copies `prefix/share/cdxlab/skills/past-chats` to `~/.agents/skills/tenrex-past-chats`,
   which tells it where the rollouts are and how to search the `.jsonl.zst` ones with `rg -z`.
-  It is refreshed on each start while it keeps its `abrax-managed:` line.
+  It is refreshed on each start while it keeps its `tenrex-managed:` line.
 - Reconnecting: when `codex app-server` exits or unloads the open chat, the chat is marked
   detached and the next send reloads it with `thread/resume` first (a `thread not found`
   answer also triggers one reload and retry). Retried streams drop their half-written rows and
@@ -118,7 +121,7 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   palette in one 34dp row (ESC, TAB, CTRL, ALT, -, /, arrows; swipe up on an arrow for
   HOME, END, PGUP, PGDN, on - and / for | and ~; no swipe to Termux's text-input page; an
   `extra-keys` line in `termux.properties` still overrides), a 9dp default font instead of 12dp (pinch zoom still sets and remembers it), no
-  session-switch toasts, and a short Abrax welcome in place of Termux's `motd` (rewritten on
+  session-switch toasts, and a short Tenrex welcome in place of Termux's `motd` (rewritten on
   start while it is the stock text; `~/.termux/motd.sh` overrides). Still Termux's: the
   long-press menu, its Settings screen and its dialogs. Everything installed there is
   visible to Codex and the reverse.
@@ -140,7 +143,7 @@ list is missing). The arm64 Codex is older (0.172.0) and has not been probed.
 From Git Bash, with Docker Desktop running. `ARCH` is `aarch64` (default) or `arm`.
 
 ```
-ARCH=arm OUT=abrax-0.7-armv7.apk LAB_VERSION=0.7 bash run-app.sh   # APK, about 1 min
+ARCH=arm OUT=tenrex-0.7-armv7.apk LAB_VERSION=0.7 bash run-app.sh   # APK, about 1 min
 ARCH=arm bash run.sh                     # bootstrap packages, hours
 VERSION=0.7 bash build-both.sh           # both bootstraps, then both APKs
 ```
@@ -187,7 +190,7 @@ produced the previous APK.
 
 For 0.7: rebuild the armv7 Codex with patches 11-14 (`../codex-termux-armv7`, where the
 revision 3 changes are still uncommitted; delete the armv7 release `target` first, since the
-disk-full runs may have left damaged artifacts), build `abrax-0.7-armv7.apk` with it, install
+disk-full runs may have left damaged artifacts), build `tenrex-0.7-armv7.apk` with it, install
 on the A10e, and test the live chat features with `gpt-6-luna`. T installs on the S25.
 
 Not checked on any 0.5+ build: the stop button, the DRAWER extra key's redirect, and the 9dp

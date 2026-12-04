@@ -3,7 +3,7 @@ name: past-chats
 description: Search and read the user's earlier Codex chats on this phone. Use when they ask what was said or done before, mention "last time", "that chat", "we talked about", or want something found in their chat history.
 ---
 
-<!-- abrax-managed: Abrax updates this file. Delete this line to keep your own edits. -->
+<!-- tenrex-managed: Tenrex updates this file. Delete this line to keep your own edits. -->
 
 # Past chats
 

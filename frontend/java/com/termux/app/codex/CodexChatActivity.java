@@ -69,7 +69,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     protected abstract boolean terminalExtraKeysShown();
     protected abstract void setTerminalExtraKeysShown(boolean shown);
 
-    static final String APP_NAME = "Abrax";
+    static final String APP_NAME = "Tenrex";
 
     final Handler mMain = new Handler(Looper.getMainLooper());
     private final CodexClient mClient = CodexClient.get();
