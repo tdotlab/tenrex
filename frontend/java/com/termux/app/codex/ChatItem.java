@@ -3,11 +3,14 @@ package com.termux.app.codex;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /** One row of the conversation. Mutable: streaming deltas land here. */
 final class ChatItem {
 
     static final int USER = 0, ASSISTANT = 1, REASONING = 2, COMMAND = 3, FILES = 4,
-        TOOL = 5, PLAN = 6, NOTICE = 7, APPROVAL = 8, QUESTION = 9;
+        TOOL = 5, PLAN = 6, NOTICE = 7, APPROVAL = 8, QUESTION = 9, GROUP = 10, IMAGE = 11;
 
     private static long sNextKey = 1;
 
@@ -27,6 +30,19 @@ final class ChatItem {
     JSONArray steps;           // plan
     boolean expanded;
     boolean error;             // NOTICE severity
+
+    // Grouping: a turn's tool calls live in one GROUP row, shown when it is expanded.
+    String turnId;
+    ChatItem group;            // the GROUP this row belongs to, or null at the top level
+    final List<ChatItem> children = new ArrayList<>(); // GROUP: its rows, in order
+    String phase;              // agentMessage: commentary, partial_answer, final_answer or null
+    boolean candidate;         // a phase-less message that a later tool call can pull into the group
+
+    // Files: IMAGE rows, a USER row's attachments, the paths an assistant message names.
+    String path;               // IMAGE: the saved file
+    String imageData;          // IMAGE: base64 bytes when there is no file
+    List<String> files;        // USER attachments; ASSISTANT files that exist
+    String filesFor;           // ASSISTANT: the text the files were found in
 
     // APPROVAL / QUESTION
     Object requestId;

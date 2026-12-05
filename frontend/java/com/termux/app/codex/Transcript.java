@@ -40,6 +40,15 @@ final class Transcript {
     private boolean mFlushPosted;
     boolean mBulk; // loading history: no per-row redraws
 
+    // A segment is a run of a turn's work with nothing of the user's or Codex's answer in
+    // between; its tool calls go into one GROUP row. A user message, an approval, an answer or a
+    // new turn ends it.
+    private String mSegTurn;
+    private ChatItem mOpenGroup;
+    private final List<ChatItem> mCandidates = new ArrayList<>();
+    private ChatItem mTurnGroup;   // the turn's only group so far, for the turn's duration
+    private int mTurnGroups;
+
     Transcript(CodexChatActivity activity, Handler main, ChatAdapter.Actions actions) {
         mActivity = activity;
         mMain = main;
@@ -47,7 +56,7 @@ final class Transcript {
         mLayout = new LinearLayoutManager(mActivity);
         mLayout.setStackFromEnd(true);
         mList.setLayoutManager(mLayout);
-        mAdapter = new ChatAdapter(mActivity, mItems, actions);
+        mAdapter = new ChatAdapter(mActivity, mItems, actions, this::toggle);
         mList.setAdapter(mAdapter);
         RecyclerView.ItemAnimator anim = mList.getItemAnimator();
         if (anim instanceof SimpleItemAnimator) ((SimpleItemAnimator) anim).setSupportsChangeAnimations(false);
@@ -58,16 +67,18 @@ final class Transcript {
 
     private int dp(float v) { return Ui.dp(mActivity, v); }
 
-    /** phase 0 = history, 1 = started, 2 = completed. */
-    ChatItem applyItem(JSONObject it, int phase) {
+    /** phase 0 = history, 1 = started, 2 = completed. turnId groups the turn's tool calls. */
+    ChatItem applyItem(JSONObject it, int phase, String turnId) {
         if (it == null) return null;
+        if (turnId != null && !turnId.equals(mSegTurn)) startTurn(turnId);
         String type = it.optString("type");
         String id = str(it, "id");
         long now = System.currentTimeMillis();
         ChatItem c;
         switch (type) {
             case "userMessage": {
-                String text = userText(it.optJSONArray("content"));
+                List<String> files = new ArrayList<>();
+                String text = Files.userText(it.optJSONArray("content"), files);
                 c = id == null ? null : mById.get(id);
                 if (c == null) c = pendingUser(str(it, "clientId"), text);
                 if (c == null) { c = new ChatItem(ChatItem.USER); add(c); }
@@ -76,14 +87,33 @@ final class Transcript {
                 c.status = "completed";
                 c.text.setLength(0);
                 c.text.append(text);
+                if (!files.isEmpty() || c.files == null) c.files = files;
                 mActivity.refreshHeader();
                 break;
             }
             case "agentMessage": {
-                c = ensure(ChatItem.ASSISTANT, id);
+                String ph = str(it, "phase");
+                c = id == null ? null : mById.get(id);
+                if (c == null) {
+                    c = new ChatItem(ChatItem.ASSISTANT);
+                    c.id = id;
+                    c.phase = ph;
+                    if (id != null) mById.put(id, c);
+                    place(c);
+                } else if (ph != null && !ph.equals(c.phase)) {
+                    c.phase = ph;
+                    if (c.candidate && "commentary".equals(ph)) {
+                        ChatItem g = openGroup();
+                        demoteCandidates(g);
+                    } else if (c.candidate && "final_answer".equals(ph)) {
+                        // A declared answer stays where it is; work after it starts a new group.
+                        closeSegment();
+                    }
+                }
                 String t = str(it, "text");
                 if (t != null && (phase != 1 || c.text.length() == 0)) { c.text.setLength(0); c.text.append(t); }
                 c.status = phase == 1 ? "inProgress" : "completed";
+                if (phase != 1) findFiles(c);
                 break;
             }
             case "reasoning": {
@@ -140,9 +170,25 @@ final class Transcript {
             case "hookPrompt":
             case "functionCallOutput":
                 return null;
+            case "imageGeneration": {
+                c = ensure(ChatItem.IMAGE, id);
+                String st = str(it, "status");
+                c.status = st != null ? st : phase == 1 ? "inProgress" : "completed";
+                c.title = str(it, "revisedPrompt");
+                String saved = str(it, "savedPath");
+                if (saved != null) c.path = saved;
+                String data = str(it, "result");
+                if (data != null && !data.isEmpty()) c.imageData = data;
+                JSONObject fail = it.optJSONObject("failure");
+                c.error = fail != null || "failed".equals(st);
+                if (fail != null) c.text.setLength(0);
+                if (fail != null) c.text.append(fail.optString("message", "Image generation failed"));
+                break;
+            }
             default: {
                 c = ensure(ChatItem.TOOL, id);
                 c.title = toolLabel(type, it);
+                if ("imageView".equals(type)) c.path = str(it, "path");
                 String st = str(it, "status");
                 c.status = st != null ? st : phase == 1 ? "inProgress" : "completed";
                 c.error = it.optJSONObject("error") != null || "failed".equals(st);
@@ -162,7 +208,6 @@ final class Transcript {
                 return q == null || q.isEmpty() ? "Searched the web" : "Searched the web: " + q;
             }
             case "imageView": return "Viewed " + Ui.shortPath(it.optString("path"));
-            case "imageGeneration": return "Generated an image";
             case "sleep": return "Waited";
             case "collabAgentToolCall": return "Sub-agent: " + it.optString("tool");
             case "subAgentActivity": return "Sub-agent " + it.optString("kind") + " " + it.optString("agentPath");
@@ -193,22 +238,6 @@ final class Transcript {
         return reads.length() == 0 ? "" : "Read " + reads;
     }
 
-    private static String userText(JSONArray content) {
-        StringBuilder sb = new StringBuilder();
-        if (content == null) return "";
-        for (int i = 0; i < content.length(); i++) {
-            JSONObject o = content.optJSONObject(i);
-            if (o == null) continue;
-            String t = o.optString("type");
-            if (sb.length() > 0) sb.append('\n');
-            if ("text".equals(t)) sb.append(o.optString("text"));
-            else if ("localImage".equals(t)) sb.append("[image ").append(Ui.shortPath(o.optString("path"))).append(']');
-            else if ("mention".equals(t) || "skill".equals(t)) sb.append('@').append(o.optString("name"));
-            else sb.append('[').append(t).append(']');
-        }
-        return sb.toString();
-    }
-
     private ChatItem pendingUser(String clientId, String text) {
         for (int i = mItems.size() - 1; i >= 0; i--) {
             ChatItem c = mItems.get(i);
@@ -224,9 +253,166 @@ final class Transcript {
             c = new ChatItem(kind);
             c.id = id;
             if (id != null) mById.put(id, c);
-            add(c);
+            place(c);
         }
         return c;
+    }
+
+    /** The paths a finished assistant message names that exist, shown under it. */
+    private void findFiles(ChatItem c) {
+        String t = c.text.toString();
+        if (t.equals(c.filesFor)) return;
+        c.filesFor = t;
+        c.files = Files.mentioned(t);
+    }
+
+    // ---------------------------------------------------------------- grouping
+
+    private static boolean groupable(ChatItem c) {
+        switch (c.kind) {
+            case ChatItem.REASONING:
+            case ChatItem.COMMAND:
+            case ChatItem.FILES:
+            case ChatItem.TOOL:
+                return true;
+            case ChatItem.ASSISTANT:
+                return "commentary".equals(c.phase);
+            default:
+                return false;
+        }
+    }
+
+    /** Puts a new row where it belongs: in the open group, or at the top level. */
+    private void place(ChatItem c) {
+        c.turnId = mSegTurn;
+        if (groupable(c)) {
+            ChatItem g = openGroup();
+            demoteCandidates(g);
+            attach(g, c);
+        } else if (c.kind == ChatItem.ASSISTANT && !"final_answer".equals(c.phase)) {
+            // Narration or the answer: we only know which once more work follows, or does not.
+            c.candidate = true;
+            mCandidates.add(c);
+            add(c);
+        } else {
+            add(c);
+        }
+    }
+
+    private void startTurn(String turnId) {
+        closeSegment();
+        mSegTurn = turnId;
+        mTurnGroup = null;
+        mTurnGroups = 0;
+    }
+
+    /** The turn ended: its last group stops, and takes the turn's duration if it is the only one. */
+    void endTurn(String turnId, long durationMs) {
+        if (turnId != null && mSegTurn != null && !turnId.equals(mSegTurn)) return;
+        if (mTurnGroups == 1 && mTurnGroup != null && durationMs >= 0 && hasWork(mTurnGroup)) {
+            mTurnGroup.durationMs = durationMs;
+            dirty(mTurnGroup);
+        }
+        closeSegment();
+        mSegTurn = null;
+        mTurnGroup = null;
+        mTurnGroups = 0;
+    }
+
+    /** A group with more than thinking in it: the turn's time is honestly its time. */
+    private static boolean hasWork(ChatItem g) {
+        for (ChatItem c : g.children) if (c.kind != ChatItem.REASONING) return true;
+        return false;
+    }
+
+    private ChatItem openGroup() {
+        if (mOpenGroup != null) return mOpenGroup;
+        ChatItem g = new ChatItem(ChatItem.GROUP);
+        g.turnId = mSegTurn;
+        g.status = "inProgress";
+        mOpenGroup = g;
+        mTurnGroups++;
+        mTurnGroup = g;
+        int at = mCandidates.isEmpty() ? -1 : mItems.indexOf(mCandidates.get(0));
+        if (at < 0) {
+            insert(mItems.size(), g);
+        } else {
+            insert(at, g);
+        }
+        return g;
+    }
+
+    /** Messages that turned out to be narration between tool calls move into the group. */
+    private void demoteCandidates(ChatItem g) {
+        if (mCandidates.isEmpty()) return;
+        for (ChatItem c : mCandidates) {
+            c.candidate = false;
+            int i = mItems.indexOf(c);
+            if (i >= 0) {
+                mItems.remove(i);
+                if (!mBulk) mAdapter.notifyItemRemoved(i);
+            }
+            attach(g, c);
+        }
+        mCandidates.clear();
+    }
+
+    private void attach(ChatItem g, ChatItem c) {
+        c.group = g;
+        g.children.add(c);
+        if (g.expanded) {
+            int i = mItems.indexOf(g);
+            if (i >= 0) {
+                int at = i + g.children.size();
+                mItems.add(at, c);
+                if (!mBulk) mAdapter.notifyItemInserted(at);
+            }
+        }
+        dirty(g);
+    }
+
+    /** Ends the segment: the group stops taking rows, waiting messages stay where they are. */
+    private void closeSegment() {
+        ChatItem g = mOpenGroup;
+        mOpenGroup = null;
+        mCandidates.clear();
+        if (g == null) return;
+        if (g.running()) {
+            g.status = "completed";
+            if (g.durationMs < 0 && !mBulk) g.durationMs = System.currentTimeMillis() - g.startedAt;
+        }
+        dirty(g);
+    }
+
+    /** Opens or closes a group: its rows go in under it, or come out. */
+    void toggle(ChatItem g) {
+        int i = mItems.indexOf(g);
+        if (i < 0) return;
+        if (g.expanded) {
+            int n = 0;
+            while (i + 1 + n < mItems.size() && mItems.get(i + 1 + n).group == g) n++;
+            for (int k = 0; k < n; k++) mItems.remove(i + 1);
+            g.expanded = false;
+            mAdapter.notifyItemChanged(i);
+            if (n > 0) mAdapter.notifyItemRangeRemoved(i + 1, n);
+        } else {
+            mItems.addAll(i + 1, g.children);
+            g.expanded = true;
+            mAdapter.notifyItemChanged(i);
+            if (!g.children.isEmpty()) mAdapter.notifyItemRangeInserted(i + 1, g.children.size());
+        }
+        mActivity.updateEmpty();
+    }
+
+    /** Every row, those inside closed groups too, in order. */
+    List<ChatItem> all() {
+        List<ChatItem> out = new ArrayList<>(mItems.size());
+        for (ChatItem c : mItems) {
+            if (c.group != null) continue;
+            out.add(c);
+            if (c.kind == ChatItem.GROUP) out.addAll(c.children);
+        }
+        return out;
     }
 
     ChatItem byId(String id, int kind) { return ensure(kind, id); }
@@ -253,11 +439,17 @@ final class Transcript {
         }
     }
 
+    /** Adds a top-level row at the end. Anything but narration or a warning ends the segment. */
     void add(ChatItem c) {
-        mItems.add(c);
+        if (!c.candidate && !"warning".equals(c.status)) closeSegment();
+        insert(mItems.size(), c);
+    }
+
+    private void insert(int at, ChatItem c) {
+        mItems.add(at, c);
         if (mBulk) return;
         boolean bottom = atBottom();
-        mAdapter.notifyItemInserted(mItems.size() - 1);
+        mAdapter.notifyItemInserted(at);
         if (bottom) stickToBottom();
         mActivity.updateEmpty();
     }
@@ -272,6 +464,7 @@ final class Transcript {
     void dirty(ChatItem c) {
         if (c == null || mBulk) return;
         mDirty.add(c);
+        if (c.group != null) mDirty.add(c.group); // its summary line follows what it does
         if (!mFlushPosted) {
             mFlushPosted = true;
             mMain.postDelayed(mFlush, FLUSH_MS);
@@ -328,17 +521,35 @@ final class Transcript {
         mAdapter.notifyDataSetChanged();
         mPlanItem = null;
         mPlanTurn = null;
+        mSegTurn = null;
+        mOpenGroup = null;
+        mCandidates.clear();
+        mTurnGroup = null;
+        mTurnGroups = 0;
     }
 
     /** Drops a row and every reference to it, so a later event with its id makes a new one. */
     void remove(ChatItem c) {
         if (c.id != null && mById.get(c.id) == c) mById.remove(c.id);
         mDirty.remove(c);
+        mCandidates.remove(c);
         if (c == mPlanItem) { mPlanItem = null; mPlanTurn = null; }
         int i = mItems.indexOf(c);
         if (i >= 0) {
             mItems.remove(i);
             if (!mBulk) mAdapter.notifyItemRemoved(i);
+        }
+        ChatItem g = c.group;
+        if (g != null) {
+            g.children.remove(c);
+            c.group = null;
+            if (g.children.isEmpty()) {
+                if (g == mOpenGroup) mOpenGroup = null;
+                if (g == mTurnGroup) { mTurnGroup = null; mTurnGroups--; }
+                remove(g);
+            } else {
+                dirty(g);
+            }
         }
         mActivity.updateEmpty();
     }

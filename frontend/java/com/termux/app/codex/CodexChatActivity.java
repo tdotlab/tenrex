@@ -175,6 +175,12 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         else toast("Dictation needs the microphone permission");
     }
 
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, android.content.Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (mComposer != null) mComposer.onActivityResult(requestCode, resultCode, data);
+    }
+
     // ------------------------------------------------------------------ tabs
 
     protected final void showChatTab() { if (mTerminalTab) showTab(false, true); }
@@ -348,8 +354,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
                 break;
             }
             case "turn/completed": onTurnCompleted(p.optJSONObject("turn")); break;
-            case "item/started": mTranscript.applyItem(p.optJSONObject("item"), 1); break;
-            case "item/completed": mTranscript.applyItem(p.optJSONObject("item"), 2); break;
+            case "item/started": mTranscript.applyItem(p.optJSONObject("item"), 1, str(p, "turnId")); break;
+            case "item/completed": mTranscript.applyItem(p.optJSONObject("item"), 2, str(p, "turnId")); break;
             case "item/agentMessage/delta": {
                 ChatItem c = mTranscript.byId(str(p, "itemId"), ChatItem.ASSISTANT);
                 c.text.append(p.optString("delta"));
@@ -416,8 +422,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
                 if (p.optBoolean("willRetry")) {
                     // A dropped stream is retried from the start: the half-written rows go, and
                     // the status bar says so instead of a red notice per attempt.
-                    for (int i = mTranscript.mItems.size() - 1; i >= 0; i--) {
-                        ChatItem c = mTranscript.mItems.get(i);
+                    List<ChatItem> rows = mTranscript.all();
+                    for (int i = rows.size() - 1; i >= 0; i--) {
+                        ChatItem c = rows.get(i);
                         if (c.running() && (c.kind == ChatItem.ASSISTANT || c.kind == ChatItem.REASONING)) mTranscript.remove(c);
                     }
                     mRetry = msg.length() > 70 ? msg.substring(0, 69) + "…" : msg;
@@ -459,7 +466,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             }
             case "serverRequest/resolved": {
                 Object rid = p.opt("requestId");
-                for (ChatItem c : mTranscript.mItems) {
+                for (ChatItem c : mTranscript.all()) {
                     if (c.requestId != null && !c.resolved && String.valueOf(c.requestId).equals(String.valueOf(rid))) {
                         c.resolved = true;
                         c.resolution = "Answered";
@@ -483,13 +490,17 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             mRetry = null;
         }
         long now = System.currentTimeMillis();
-        for (ChatItem c : mTranscript.mItems) {
-            if (c.running() && (c.kind == ChatItem.REASONING || c.kind == ChatItem.ASSISTANT || c.kind == ChatItem.TOOL)) {
+        for (ChatItem c : mTranscript.all()) {
+            if (c.running() && (c.kind == ChatItem.REASONING || c.kind == ChatItem.ASSISTANT
+                    || c.kind == ChatItem.TOOL || c.kind == ChatItem.IMAGE)) {
                 c.status = "completed";
                 if (c.kind == ChatItem.REASONING && c.durationMs < 0) c.durationMs = now - c.startedAt;
                 mTranscript.dirty(c);
             }
         }
+        long took = turn.optLong("durationMs", -1);
+        if (took < 0 && mTurnStartedAt > 0) took = now - mTurnStartedAt;
+        mTranscript.endTurn(id, took);
         String status = turn.optString("status");
         if ("failed".equals(status)) {
             JSONObject err = turn.optJSONObject("error");
@@ -508,7 +519,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mAwaiting = false;
         mStopping = false;
         mRetry = null;
-        for (ChatItem c : mTranscript.mItems) {
+        mTranscript.endTurn(null, -1);
+        for (ChatItem c : mTranscript.all()) {
             if (c.running()) { c.status = "completed"; mTranscript.dirty(c); }
             if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) {
                 c.resolved = true;
@@ -620,8 +632,10 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
                     JSONObject turn = turns.optJSONObject(i);
                     if (turn == null) continue;
                     JSONArray items = turn.optJSONArray("items");
-                    if (items != null) for (int j = 0; j < items.length(); j++) mTranscript.applyItem(items.optJSONObject(j), 0);
+                    String tid = turn.optString("id", null);
+                    if (items != null) for (int j = 0; j < items.length(); j++) mTranscript.applyItem(items.optJSONObject(j), 0, tid);
                     String st = turn.optString("status");
+                    if (!"inProgress".equals(st)) mTranscript.endTurn(tid, turn.optLong("durationMs", -1));
                     if ("failed".equals(st)) {
                         JSONObject err = turn.optJSONObject("error");
                         mTranscript.notice(err == null ? "The turn failed" : err.optString("message"), true);
@@ -665,12 +679,17 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
 
     void send() {
         String text = mComposer.mInput.getText().toString().trim();
-        if (text.isEmpty()) {
+        List<String> files = mComposer.attachments();
+        if (mComposer.copying()) { toast("Still copying the attachments"); return; }
+        if (text.isEmpty() && files.isEmpty()) {
             if (mTurnId != null) interrupt();
             return;
         }
-        boolean taken = mSlash.isCommand(text) ? mSlash.run(text) : sendText(text);
-        if (taken) mComposer.mInput.setText("");
+        boolean taken = files.isEmpty() && mSlash.isCommand(text) ? mSlash.run(text) : sendText(text, files);
+        if (taken) {
+            mComposer.mInput.setText("");
+            mComposer.clearAttachments();
+        }
     }
 
     CodexClient client() { return mClient; }
@@ -736,10 +755,14 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     /** Sends a message to the open chat (starting one if needed); false if Codex is not ready. */
-    boolean sendText(String text) {
+    boolean sendText(String text) { return sendText(text, new ArrayList<>()); }
+
+    /** files: attachments already copied into the home folder, sent as paths (and pictures). */
+    boolean sendText(String text, List<String> files) {
         if (!ready()) return false;
         final ChatItem u = new ChatItem(ChatItem.USER);
         u.text.append(text);
+        u.files = new ArrayList<>(files);
         u.clientId = UUID.randomUUID().toString();
         u.status = "pending";
         mTranscript.add(u);
@@ -778,7 +801,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mAwaiting = true;
         updateWorking();
         JSONObject p = obj("threadId", mThreadId);
-        put(p, "input", input(u.text.toString()));
+        put(p, "input", input(u.text.toString(), u.files));
         put(p, "clientUserMessageId", u.clientId);
         if (mModels.mModel != null) put(p, "model", mModels.mModel);
         if (mModels.mEffort != null) put(p, "effort", mModels.mEffort);
@@ -805,7 +828,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
 
     private void steer(ChatItem u) {
         JSONObject p = obj("threadId", mThreadId);
-        put(p, "input", input(u.text.toString()));
+        put(p, "input", input(u.text.toString(), u.files));
         put(p, "clientUserMessageId", u.clientId);
         put(p, "expectedTurnId", mTurnId);
         mClient.request("turn/steer", p, (r, e) -> {
@@ -835,17 +858,30 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (u != null) {
             mTranscript.remove(u);
             if (mComposer.mInput.getText().length() == 0) mComposer.mInput.setText(u.text);
+            if (u.files != null && !u.files.isEmpty()) mComposer.restoreAttachments(u.files);
         }
         mTranscript.notice((u != null ? "Not sent: " : "") + message(e), true);
         updateWorking();
     }
 
-    private static JSONArray input(String text) {
+    /** The turn's input: the text with a list of the attached files, and each picture itself. */
+    private static JSONArray input(String text, List<String> files) {
+        List<java.io.File> fs = new ArrayList<>();
+        if (files != null) for (String f : files) fs.add(new java.io.File(f));
+        String body = fs.isEmpty() ? text : (text.isEmpty() ? "" : text + "\n\n") + Files.attachedBlock(fs);
         JSONObject o = new JSONObject();
         put(o, "type", "text");
-        put(o, "text", text);
+        put(o, "text", body);
         put(o, "text_elements", new JSONArray());
-        return new JSONArray().put(o);
+        JSONArray a = new JSONArray().put(o);
+        for (java.io.File f : fs) {
+            if (!Files.isImage(f.getPath())) continue;
+            JSONObject img = new JSONObject();
+            put(img, "type", "localImage");
+            put(img, "path", f.getAbsolutePath());
+            a.put(img);
+        }
+        return a;
     }
 
     // ------------------------------------------------------------------ status and header
@@ -854,8 +890,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         @Override
         public void run() {
             if (!working()) return;
-            for (ChatItem c : mTranscript.mItems) {
-                if (c.running() && (c.kind == ChatItem.COMMAND || c.kind == ChatItem.REASONING)) mTranscript.dirty(c);
+            for (ChatItem c : mTranscript.all()) {
+                if (c.running() && (c.kind == ChatItem.COMMAND || c.kind == ChatItem.REASONING
+                        || c.kind == ChatItem.GROUP)) mTranscript.dirty(c);
             }
             updateWorking();
         }
@@ -879,11 +916,12 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mStopping) return "Stopping…";
         if (mRetry != null) return mRetry;
         if (mTurnId == null) return "Sending…";
-        for (ChatItem c : mTranscript.mItems) {
+        List<ChatItem> rows = mTranscript.all();
+        for (ChatItem c : rows) {
             if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) return "Waiting for you";
         }
-        for (int i = mTranscript.mItems.size() - 1; i >= 0; i--) {
-            ChatItem c = mTranscript.mItems.get(i);
+        for (int i = rows.size() - 1; i >= 0; i--) {
+            ChatItem c = rows.get(i);
             if (!c.running()) continue;
             switch (c.kind) {
                 case ChatItem.REASONING: {
@@ -894,6 +932,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
                 case ChatItem.FILES: return "Editing files…";
                 case ChatItem.TOOL: return c.title;
                 case ChatItem.ASSISTANT: return "Writing…";
+                case ChatItem.IMAGE: return "Generating image…";
                 default: break;
             }
         }

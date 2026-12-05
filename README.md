@@ -16,6 +16,11 @@ with a stand-in bootstrap and stand-in Codex binaries, so that APK is not usable
 (0.7) marks a build worth keeping; small iterations between them are patch builds (0.6.1,
 0.6.2).
 
+0.7.2 (on the branch `claude/project-thread-z2utwd`, built by CI, not yet on a phone) is the
+chat batch T asked for after trying another agent app on an iPhone: a turn's tool calls go into
+one collapsible box instead of a box per call, pictures and files Codex makes show in the chat,
+and the composer can attach photos, videos, camera shots and files.
+
 0.7 is the batch T asked for after 0.6.1: chats reload after an app-server restart instead of
 failing with "thread not found", a retried reply no longer leaves its half-written text behind,
 slash commands, search of past chats (drawer and a Codex skill), and OpenSSH on port 8023,
@@ -96,6 +101,26 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   model of a name gets the bare name, older ones their version) with the raw ids inside the
   sheet. Settings (drawer) holds the rarely touched switches: usage shown as left or used,
   short or full labels, extra keys, Termux's own terminal settings, sign out.
+- Grouping (`Transcript`): a turn's work (thinking, commands, edits, tool calls and the
+  `commentary` messages between them) goes into one GROUP row: "Working for 12s" with the
+  latest step while it runs, "Worked for 1m 4s" with a tally ("Ran 3 commands · read 2 files
+  · edited 1 file") when done; a tap opens it. Rows inside a closed group are not in the
+  adapter's list (`Transcript.all()` walks them too). A user message, an approval, a plan
+  card or the final answer ends the box; a phase-less message stays out as the answer
+  unless another tool call follows it. A turn with one box gives it the turn's duration.
+- Files in the chat (`Files`, `ImageViewer`): `imageGeneration` items are IMAGE rows (the
+  saved file, or the base64 when there is none), `imageView` rows open the picture, and an
+  answer's paths to existing pictures and documents (not source files; at most 6) become
+  thumbnails and chips under it. Tap opens the full-screen viewer or another app, long press
+  shares; both go through the app's own FileProvider (`<package>.fileprovider`, added by
+  `patch-manifest.py`, paths in `res/xml/cdxlab_file_paths.xml`), not Termux's `.files`
+  provider, which needs `allow-external-apps`.
+- Attachments (`Composer`): + opens Photos and videos (the system photo picker on Android 13,
+  else any gallery), Camera (`ACTION_IMAGE_CAPTURE` into a FileProvider URI) or Files
+  (`ACTION_OPEN_DOCUMENT`). Picks are copied to `~/attachments` at once and shown in a strip
+  above the input. A message carries them as an `[Attached files]` list of paths at the end of
+  its text, plus a `localImage` input per picture so the model sees it; history turns that
+  list back into thumbnails and chips. A message that fails puts its files back.
 - Slash commands (`SlashCommands`): typing `/` opens a menu above the box. `/compact`,
   `/review [focus]`, `/init`, `/fork` and `/rename name` go to the app-server's own requests
   (`thread/compact/start`, `review/start`, `thread/fork`, `thread/name/set`); `/new`, `/model`,

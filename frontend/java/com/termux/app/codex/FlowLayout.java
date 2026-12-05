@@ -13,16 +13,20 @@ final class FlowLayout extends ViewGroup {
     @Override
     protected void onMeasure(int widthSpec, int heightSpec) {
         int width = MeasureSpec.getSize(widthSpec) - getPaddingLeft() - getPaddingRight();
-        int x = 0, y = 0, rowH = 0;
+        int x = 0, y = 0, rowH = 0, widest = 0;
         for (int i = 0; i < getChildCount(); i++) {
             View c = getChildAt(i);
             if (c.getVisibility() == GONE) continue;
             c.measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
             if (x > 0 && x + c.getMeasuredWidth() > width) { x = 0; y += rowH + gap; rowH = 0; }
             x += c.getMeasuredWidth() + gap;
+            widest = Math.max(widest, x - gap);
             rowH = Math.max(rowH, c.getMeasuredHeight());
         }
-        setMeasuredDimension(MeasureSpec.getSize(widthSpec), y + rowH + getPaddingTop() + getPaddingBottom());
+        // Wrapped, it is as wide as its widest row, so a parent can align it to the end.
+        int w = MeasureSpec.getMode(widthSpec) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(widthSpec)
+            : Math.min(MeasureSpec.getSize(widthSpec), widest + getPaddingLeft() + getPaddingRight());
+        setMeasuredDimension(w, y + rowH + getPaddingTop() + getPaddingBottom());
     }
 
     @Override

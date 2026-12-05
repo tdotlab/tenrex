@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the chat's FileProvider may hand to other apps: the app's files (the Linux home and
+     prefix live there) and its cache (pictures written out from base64). -->
+<paths>
+    <files-path name="files" path="." />
+    <cache-path name="cache" path="." />
+</paths>

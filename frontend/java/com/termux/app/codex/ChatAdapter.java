@@ -1,7 +1,13 @@
 package com.termux.app.codex;
 
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
@@ -12,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -21,13 +28,16 @@ import androidx.recyclerview.widget.RecyclerView;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 import io.noties.markwon.AbstractMarkwonPlugin;
+import io.noties.markwon.LinkResolverDef;
 import io.noties.markwon.Markwon;
+import io.noties.markwon.MarkwonConfiguration;
 import io.noties.markwon.core.MarkwonTheme;
 import io.noties.markwon.ext.strikethrough.StrikethroughPlugin;
 import io.noties.markwon.linkify.LinkifyPlugin;
@@ -40,17 +50,22 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         void onCopy(String text);
     }
 
+    /** Opens or closes a group of tool calls. */
+    interface Toggle { void toggle(ChatItem group); }
+
     private final Context mCtx;
     private final List<ChatItem> mItems;
     private final Actions mActions;
+    private final Toggle mToggle;
     private final Markwon mMarkwon;
     /** Parsed markdown per row, reused until the text changes. */
     private final Map<Long, Object[]> mRendered = new HashMap<>();
 
-    ChatAdapter(Context ctx, List<ChatItem> items, Actions actions) {
+    ChatAdapter(Context ctx, List<ChatItem> items, Actions actions, Toggle toggle) {
         mCtx = ctx;
         mItems = items;
         mActions = actions;
+        mToggle = toggle;
         setHasStableIds(true);
         final int dp = Ui.dp(ctx, 1);
         mMarkwon = Markwon.builder(ctx)
@@ -64,6 +79,19 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                         .blockMargin(18 * dp).bulletWidth(5 * dp)
                         .headingBreakHeight(0).thematicBreakColor(Ui.BORDER)
                         .blockQuoteColor(Ui.BORDER).listItemColor(Ui.MUTED);
+                }
+                @Override
+                public void configureConfiguration(@NonNull MarkwonConfiguration.Builder b) {
+                    // A link to a file on the phone opens it, instead of failing as a web address.
+                    b.linkResolver((view, link) -> {
+                        String p = Files.resolve(link);
+                        if (p != null && new File(p).isFile()) {
+                            if (Files.isImage(p)) ImageViewer.show(view.getContext(), p, null);
+                            else Files.open(view.getContext(), p);
+                            return;
+                        }
+                        new LinkResolverDef().resolve(view, link);
+                    });
                 }
             })
             .usePlugin(StrikethroughPlugin.create())
@@ -101,13 +129,38 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             case ChatItem.PLAN: return new PlanHolder();
             case ChatItem.APPROVAL: return new ApprovalHolder();
             case ChatItem.QUESTION: return new QuestionHolder();
+            case ChatItem.GROUP: return new GroupHolder();
+            case ChatItem.IMAGE: return new ImageHolder();
             default: return new LineHolder();
         }
     }
 
     @Override
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int position) {
-        ((Binder) h).bind(mItems.get(position));
+        ChatItem item = mItems.get(position);
+        ((Binder) h).bind(item);
+        indent(h.itemView, item.group != null);
+    }
+
+    /** Rows inside an open group sit in from the edge, on a thin rail. */
+    private void indent(View v, boolean child) {
+        int left = Ui.dp(mCtx, child ? 36 : 16);
+        if (v.getPaddingLeft() != left) v.setPadding(left, v.getPaddingTop(), v.getPaddingRight(), v.getPaddingBottom());
+        if (child && !(v.getBackground() instanceof Rail)) v.setBackground(new Rail());
+        else if (!child && v.getBackground() instanceof Rail) v.setBackground(null);
+    }
+
+    private final class Rail extends Drawable {
+        private final Paint mPaint = new Paint();
+        Rail() { mPaint.setColor(Ui.BORDER); }
+        @Override public void draw(@NonNull Canvas c) {
+            Rect b = getBounds();
+            int x = b.left + Ui.dp(mCtx, 24);
+            c.drawRect(x, b.top, x + Math.max(1, Ui.dp(mCtx, 1.5f)), b.bottom, mPaint);
+        }
+        @Override public void setAlpha(int alpha) { mPaint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter f) { mPaint.setColorFilter(f); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     private interface Binder { void bind(ChatItem item); }
@@ -143,39 +196,333 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     private final class UserHolder extends RecyclerView.ViewHolder implements Binder {
         final TextView bubble;
+        final FlowLayout files;
         final ChatItem[] ref = new ChatItem[1];
         UserHolder() {
             super(padded(14, 6));
             FrameLayout f = (FrameLayout) itemView;
+            LinearLayout col = Ui.column(mCtx);
+            col.setGravity(Gravity.END);
+            files = new FlowLayout(mCtx, Ui.dp(mCtx, 6));
+            col.addView(files, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             bubble = Ui.text(mCtx, 16, Ui.TEXT);
             bubble.setBackground(Ui.round(mCtx, Ui.SURFACE2, 18, 0));
             bubble.setPadding(Ui.dp(mCtx, 14), Ui.dp(mCtx, 10), Ui.dp(mCtx, 14), Ui.dp(mCtx, 10));
             bubble.setMaxWidth((int) (mCtx.getResources().getDisplayMetrics().widthPixels * 0.82f));
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END);
-            f.addView(bubble, lp);
+            col.addView(bubble, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            f.addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END));
             copyOnLongPress(bubble, ref, false);
         }
         @Override public void bind(ChatItem item) {
             ref[0] = item;
+            boolean hasText = item.text.length() > 0;
+            fillFiles(files, item.files, 88);
+            bubble.setVisibility(hasText ? View.VISIBLE : View.GONE);
+            Ui.margins(bubble, 0, files.getVisibility() == View.VISIBLE && hasText ? Ui.dp(mCtx, 6) : 0, 0, 0);
             bubble.setText(item.text);
-            bubble.setAlpha(item.id == null && "pending".equals(item.status) ? 0.6f : 1f);
+            float alpha = item.id == null && "pending".equals(item.status) ? 0.6f : 1f;
+            bubble.setAlpha(alpha);
+            files.setAlpha(alpha);
         }
     }
 
     private final class AssistantHolder extends RecyclerView.ViewHolder implements Binder {
         final TextView body;
+        final FlowLayout files;
         final ChatItem[] ref = new ChatItem[1];
         AssistantHolder() {
             super(padded(6, 6));
+            LinearLayout col = Ui.column(mCtx);
             body = Ui.text(mCtx, 16, Ui.TEXT);
             body.setLineSpacing(0, 1.28f);
             body.setMovementMethod(LinkMovementMethod.getInstance());
-            ((FrameLayout) itemView).addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            col.addView(body, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            files = new FlowLayout(mCtx, Ui.dp(mCtx, 8));
+            col.addView(files, Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            Ui.margins(files, 0, Ui.dp(mCtx, 10), 0, 0);
+            ((FrameLayout) itemView).addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             copyOnLongPress(body, ref, false);
         }
         @Override public void bind(ChatItem item) {
             ref[0] = item;
             mMarkwon.setParsedMarkdown(body, markdown(item));
+            fillFiles(files, item.files, 160);
+        }
+    }
+
+    // ---------------------------------------------------------------- files and pictures
+
+    /** Thumbnails for pictures and videos, chips for other files. Rebuilt only when the list changes. */
+    private void fillFiles(FlowLayout row, List<String> files, int thumbDp) {
+        if (row.getTag() == files && files != null) return;
+        row.setTag(files);
+        row.removeAllViews();
+        if (files == null || files.isEmpty()) { row.setVisibility(View.GONE); return; }
+        row.setVisibility(View.VISIBLE);
+        final int size = Ui.dp(mCtx, thumbDp);
+        for (final String p : files) {
+            View v;
+            final boolean video = Files.isVideo(p);
+            if (Files.isImage(p) || video) {
+                FrameLayout f = new FrameLayout(mCtx);
+                ImageView iv = new ImageView(mCtx);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setBackground(Ui.round(mCtx, Ui.SURFACE2, 12, Ui.BORDER));
+                iv.setClipToOutline(true);
+                f.addView(iv, new FrameLayout.LayoutParams(size, size));
+                if (video) {
+                    TextView play = Ui.text(mCtx, 22, 0xFFFFFFFF);
+                    play.setText("▶");
+                    play.setShadowLayer(6, 0, 0, 0xFF000000);
+                    f.addView(play, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+                }
+                f.setContentDescription(Files.name(p));
+                loadInto(iv, p, null, size, null);
+                f.setLayoutParams(new ViewGroup.LayoutParams(size, size));
+                v = f;
+                v.setOnClickListener(x -> { if (video) Files.open(mCtx, p); else ImageViewer.show(mCtx, p, null); });
+            } else {
+                v = fileChip(p);
+                v.setOnClickListener(x -> Files.open(mCtx, p));
+            }
+            v.setOnLongClickListener(x -> { Files.share(mCtx, p); return true; });
+            row.addView(v);
+        }
+    }
+
+    private TextView fileChip(String path) {
+        File f = new File(path);
+        TextView t = Ui.text(mCtx, 13, Ui.TEXT);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        t.setMaxWidth(Ui.dp(mCtx, 260));
+        t.setPadding(Ui.dp(mCtx, 12), Ui.dp(mCtx, 9), Ui.dp(mCtx, 12), Ui.dp(mCtx, 9));
+        t.setBackground(Ui.ripple(mCtx, Ui.SURFACE, 12, Ui.BORDER));
+        SpannableStringBuilder sb = new SpannableStringBuilder(Files.name(path));
+        appendColored(sb, f.isFile() ? "  " + Files.size(f.length()) : "  missing", f.isFile() ? Ui.MUTED : Ui.FAINT);
+        t.setText(sb);
+        t.setContentDescription("Open " + Files.name(path));
+        return t;
+    }
+
+    private void loadInto(ImageView v, String path, String data, int maxPx, Runnable done) {
+        ImageViewer.load(v, path, data, maxPx, done);
+    }
+
+    private final class ImageHolder extends RecyclerView.ViewHolder implements Binder {
+        final ImageView image;
+        final TextView placeholder, caption;
+        final ChatItem[] ref = new ChatItem[1];
+        ImageHolder() {
+            super(padded(6, 6));
+            LinearLayout col = Ui.column(mCtx);
+            placeholder = Ui.text(mCtx, 14, Ui.MUTED);
+            placeholder.setGravity(Gravity.CENTER);
+            placeholder.setBackground(Ui.round(mCtx, Ui.SURFACE, 14, Ui.BORDER));
+            placeholder.setPadding(Ui.dp(mCtx, 16), 0, Ui.dp(mCtx, 16), 0);
+            col.addView(placeholder, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(mCtx, 200)));
+            image = new ImageView(mCtx);
+            image.setAdjustViewBounds(true);
+            image.setMaxHeight(Ui.dp(mCtx, 440));
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setBackground(Ui.round(mCtx, Ui.SURFACE, 14, 0));
+            image.setClipToOutline(true);
+            col.addView(image, Ui.lp(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            caption = Ui.text(mCtx, 12, Ui.FAINT);
+            caption.setMaxLines(3);
+            caption.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(caption);
+            Ui.margins(caption, 0, Ui.dp(mCtx, 6), 0, 0);
+            ((FrameLayout) itemView).addView(col, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            image.setOnClickListener(v -> { ChatItem it = ref[0]; if (it != null) ImageViewer.show(mCtx, file(it), it.imageData); });
+            image.setOnLongClickListener(v -> {
+                ChatItem it = ref[0];
+                if (it == null || file(it) == null) return false;
+                Files.share(mCtx, file(it));
+                return true;
+            });
+            caption.setOnClickListener(v -> {
+                ChatItem it = ref[0];
+                if (it == null) return;
+                it.expanded = !it.expanded;
+                caption.setMaxLines(it.expanded ? Integer.MAX_VALUE : 3);
+            });
+        }
+        private String file(ChatItem it) { return it.path != null && new File(it.path).isFile() ? it.path : null; }
+        @Override public void bind(ChatItem item) {
+            ref[0] = item;
+            String prompt = item.title == null ? "" : item.title.trim();
+            caption.setText(prompt);
+            caption.setVisibility(prompt.isEmpty() ? View.GONE : View.VISIBLE);
+            caption.setMaxLines(item.expanded ? Integer.MAX_VALUE : 3);
+            final String path = file(item);
+            if (item.error || (path == null && item.imageData == null)) {
+                image.setVisibility(View.GONE);
+                image.setTag(null);
+                placeholder.setVisibility(View.VISIBLE);
+                placeholder.setTextColor(item.error ? Ui.RED : Ui.MUTED);
+                placeholder.setText(item.error ? (item.text.length() > 0 ? item.text : "Image generation failed")
+                    : item.running() ? "Generating image…" : "The image is not on this phone");
+                return;
+            }
+            placeholder.setText("Loading image…");
+            placeholder.setTextColor(Ui.MUTED);
+            int max = mCtx.getResources().getDisplayMetrics().widthPixels - Ui.dp(mCtx, 32);
+            image.setMaxWidth(max);
+            loadInto(image, path, path == null ? item.imageData : null, max, () -> {
+                placeholder.setVisibility(View.GONE);
+                image.setVisibility(View.VISIBLE);
+            });
+            if (image.getDrawable() == null) {
+                placeholder.setVisibility(View.VISIBLE);
+                image.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- groups
+
+    private static final class Tally {
+        int commands, reads, edits, searches, tools, failed, visible, messages;
+    }
+
+    private static Tally tally(ChatItem g) {
+        Tally t = new Tally();
+        for (ChatItem c : g.children) {
+            switch (c.kind) {
+                case ChatItem.COMMAND: {
+                    String label = c.text.toString();
+                    if (label.startsWith("Read ")) t.reads += label.split(", ").length;
+                    else if (label.startsWith("Search ")) t.searches++;
+                    else t.commands++;
+                    if ("failed".equals(c.status) || c.exitCode != null && c.exitCode != 0) t.failed++;
+                    t.visible++;
+                    break;
+                }
+                case ChatItem.FILES:
+                    t.edits += c.changes == null ? 1 : Math.max(1, c.changes.length());
+                    if ("failed".equals(c.status)) t.failed++;
+                    t.visible++;
+                    break;
+                case ChatItem.TOOL:
+                    if (c.title != null && c.title.startsWith("Searched the web")) t.searches++;
+                    else t.tools++;
+                    if (c.error) t.failed++;
+                    t.visible++;
+                    break;
+                case ChatItem.ASSISTANT:
+                    t.messages++;
+                    t.visible++;
+                    break;
+                case ChatItem.REASONING:
+                    if (c.running() || c.text.toString().trim().length() > 0) t.visible++;
+                    break;
+                default:
+                    t.visible++;
+            }
+        }
+        return t;
+    }
+
+    private static String plural(int n, String one, String many) { return n + " " + (n == 1 ? one : many); }
+
+    private static String summary(Tally t) {
+        List<String> parts = new ArrayList<>();
+        if (t.commands > 0) parts.add("ran " + plural(t.commands, "command", "commands"));
+        if (t.reads > 0) parts.add("read " + plural(t.reads, "file", "files"));
+        if (t.edits > 0) parts.add("edited " + plural(t.edits, "file", "files"));
+        if (t.searches > 0) parts.add(plural(t.searches, "search", "searches"));
+        if (t.tools > 0) parts.add(plural(t.tools, "tool call", "tool calls"));
+        String s = TextUtils.join(" · ", parts);
+        return s.isEmpty() ? s : Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    /** What a row in a group is doing, in a few words, for the live line. */
+    private String describe(ChatItem c) {
+        switch (c.kind) {
+            case ChatItem.COMMAND: return c.text.length() > 0 ? commandLabel(c) : "$ " + c.title;
+            case ChatItem.FILES: {
+                JSONObject first = c.changes == null ? null : c.changes.optJSONObject(0);
+                String what = first == null ? "files" : Ui.shortPath(first.optString("path"));
+                return (c.running() ? "Editing " : "Edited ") + what;
+            }
+            case ChatItem.REASONING: {
+                String s = c.text.toString().trim();
+                return s.isEmpty() ? "Thinking" : ChatItem.lastLines(s, 1).replace("**", "");
+            }
+            case ChatItem.ASSISTANT: {
+                String s = c.text.toString().trim();
+                int nl = s.indexOf('\n');
+                return nl < 0 ? s : s.substring(0, nl);
+            }
+            default: return c.title == null ? "" : c.title;
+        }
+    }
+
+    private final class GroupHolder extends RecyclerView.ViewHolder implements Binder {
+        final LinearLayout box;
+        final TextView head, sub, chevron;
+        final ChatItem[] ref = new ChatItem[1];
+        GroupHolder() {
+            super(padded(4, 4));
+            box = Ui.row(mCtx);
+            LinearLayout col = Ui.column(mCtx);
+            head = Ui.text(mCtx, 14, Ui.TEXT);
+            sub = Ui.text(mCtx, 12, Ui.MUTED);
+            sub.setSingleLine(true);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            col.addView(head);
+            col.addView(sub);
+            Ui.margins(sub, 0, Ui.dp(mCtx, 4), 0, 0);
+            chevron = Ui.text(mCtx, 14, Ui.MUTED);
+            box.addView(col, Ui.weight());
+            box.addView(chevron);
+            Ui.margins(chevron, Ui.dp(mCtx, 10), 0, 0, 0);
+            ((FrameLayout) itemView).addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            box.setOnClickListener(v -> {
+                ChatItem g = ref[0];
+                if (g != null && tally(g).visible > 0) mToggle.toggle(g);
+            });
+        }
+        @Override public void bind(ChatItem g) {
+            ref[0] = g;
+            Tally t = tally(g);
+            boolean live = g.running();
+            boolean thinkingOnly = t.commands + t.reads + t.edits + t.searches + t.tools + t.messages == 0;
+            // Finished thinking with nothing to show: a quiet line, or nothing at all.
+            boolean hide = !live && thinkingOnly && t.visible == 0 && g.durationMs < 0;
+            ViewGroup.LayoutParams lp = itemView.getLayoutParams();
+            if (lp != null) {
+                lp.height = hide ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
+                itemView.setLayoutParams(lp);
+            }
+            itemView.setVisibility(hide ? View.GONE : View.VISIBLE);
+            if (hide) return;
+            boolean plain = !live && thinkingOnly;
+            if (plain) {
+                box.setBackground(Ui.ripple(mCtx, Ui.BG, 8, 0));
+                box.setPadding(0, Ui.dp(mCtx, 2), 0, Ui.dp(mCtx, 2));
+                head.setTextColor(Ui.MUTED);
+            } else {
+                box.setBackground(Ui.ripple(mCtx, Ui.SURFACE, 12, Ui.BORDER));
+                box.setPadding(Ui.dp(mCtx, 12), Ui.dp(mCtx, 9), Ui.dp(mCtx, 12), Ui.dp(mCtx, 9));
+                head.setTextColor(Ui.TEXT);
+            }
+            String took = g.durationMs >= 0 ? " for " + Ui.duration(g.durationMs) : "";
+            if (live) head.setText("Working for " + Ui.duration(System.currentTimeMillis() - g.startedAt));
+            else head.setText((thinkingOnly ? "Thought" : "Worked") + took);
+            String line;
+            if (live) {
+                line = g.children.isEmpty() ? "" : describe(g.children.get(g.children.size() - 1));
+            } else {
+                line = summary(t);
+                if (t.failed > 0) line = (line.isEmpty() ? "" : line + " · ") + t.failed + " failed";
+            }
+            sub.setText(line);
+            sub.setTextColor(!live && t.failed > 0 ? Ui.AMBER : Ui.MUTED);
+            sub.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
+            chevron.setText(t.visible == 0 ? "" : g.expanded ? "▾" : "▸");
+            box.setContentDescription(head.getText() + (line.isEmpty() ? "" : ", " + line) + (t.visible == 0 ? "" : g.expanded ? ", tap to hide steps" : ", tap to show steps"));
         }
     }
 
@@ -412,6 +759,12 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             line = Ui.text(mCtx, 14, Ui.MUTED);
             ((FrameLayout) itemView).addView(line);
             copyOnLongPress(line, ref, false);
+            line.setOnClickListener(v -> {
+                ChatItem it = ref[0];
+                if (it == null || it.path == null || !new File(it.path).isFile()) return;
+                if (Files.isImage(it.path)) ImageViewer.show(mCtx, it.path, null);
+                else Files.open(mCtx, it.path);
+            });
         }
         @Override public void bind(ChatItem item) {
             ref[0] = item;

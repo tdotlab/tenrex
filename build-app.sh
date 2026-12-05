@@ -55,6 +55,7 @@ cp -r "$FRONT/res/." app/src/main/res/   # the Tenrex launcher icon
 python3 "$FRONT/patch-termux.py" .
 python3 "$FRONT/patch-manifest.py" app/src/main/AndroidManifest.xml
 grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml
+grep -q "fileprovider" app/src/main/AndroidManifest.xml
 
 # com.termux:termux-am-library and its com.termux.am classes are a third-party
 # dependency; renaming them would break the build.
