@@ -1,6 +1,6 @@
 # What goes in our app
 
-The running list for T's own Termux app (currently the `com.cdxlab` test build). When T picks
+The running list for T's own Termux app (Tenrex, package `com.tenrex`). When T picks
 something, add it under "Next build". Listing it here changes no build: `bootstrap.sh`
 (`EXTRA=`) is edited when the next build is actually ordered.
 
@@ -13,8 +13,9 @@ beside the full terminal (README, The app). 0.3 ran on T's S25; 0.4 (2026-11-29)
 the two into one activity with Chat and Terminal tabs.
 
 Names T has given: the app is **Tenrex** (2026-12-04; it was Abrax, a working name, from 0.4
-to 0.7), spelled with an x on purpose, in the line of codex and termux. The package stays
-`com.cdxlab` so it upgrades in place. **Lemux** is the name for the future Hermes app, which
+to 0.7), spelled with an x on purpose, in the line of codex and termux. The package is
+`com.tenrex` from 0.7.3 (2026-12-19), so Tenrex installs beside the old `com.cdxlab` builds,
+which T keeps as a spare Termux. **Lemux** is the name for the future Hermes app, which
 stays out of this APK.
 
 Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
@@ -35,7 +36,7 @@ slash commands, searching past chats) went into 0.7 (README, The app); nothing e
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
-`com.cdxlab` is the same length as `com.termux`, so rewriting the path inside an official
+`com.tenrex` (like `com.cdxlab` before it) is the same length as `com.termux`, so rewriting the path inside an official
 Termux `.deb` should leave every offset intact. Checked on 2026-11-28 against Termux's
 aarch64 index:
 

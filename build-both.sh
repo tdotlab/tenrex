@@ -20,7 +20,7 @@ ARCH=aarch64 bash "$HERE/run.sh"
 fetch aarch64 arm64
 
 # The two architectures share one prefix. Clear it, and the build scraps for disk space.
-docker exec "$NAME" rm -rf /home/builder/.termux-build /data/data/com.cdxlab \
+docker exec "$NAME" rm -rf /home/builder/.termux-build /data/data/com.tenrex \
     /data/data/.built-packages /data/TERMUX_ARCH
 ARCH=arm bash "$HERE/run.sh"
 fetch arm armv7

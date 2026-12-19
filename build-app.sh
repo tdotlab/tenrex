@@ -4,7 +4,7 @@
 # architecture. ARCH: aarch64 (default) or arm.
 set -euo pipefail
 
-PKG=com.cdxlab
+PKG=com.tenrex
 LEAF=${PKG#com.}
 NAME="Tenrex"
 ARCH=${ARCH:-aarch64}

@@ -1,5 +1,5 @@
-#!/data/data/com.cdxlab/files/usr/bin/python3
-"""Retarget Termux packages and binaries from com.termux to com.cdxlab.
+#!/data/data/com.tenrex/files/usr/bin/python3
+"""Retarget Termux packages and binaries from com.termux to com.tenrex.
 
 The two names have the same length, so replacing one with the other moves no offset
 inside an ELF file or a Rust string. Only path-like uses are replaced: "com.termux"
@@ -19,7 +19,7 @@ import sys
 import tarfile
 
 OLD = b"com.termux"
-NEW = b"com.cdxlab"
+NEW = b"com.tenrex"
 PATTERN = re.compile(rb"com\.termux(?![.:A-Za-z0-9_])")
 
 

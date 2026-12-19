@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch Termux packages the bootstrap lacks, verified and retargeted for com.cdxlab.
+"""Fetch Termux packages the bootstrap lacks, verified and retargeted for com.tenrex.
 
     python fetch-debs.py ARCH [PACKAGE...]     ARCH: aarch64 or arm; default package openssh
 

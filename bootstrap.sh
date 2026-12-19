@@ -4,7 +4,7 @@
 # ARCH: aarch64 (default, 64-bit phones such as the S25 Ultra) or arm (32-bit).
 set -euo pipefail
 
-PKG=com.cdxlab
+PKG=com.tenrex
 ARCH=${ARCH:-aarch64}
 # Codex needs openssl and ca-certificates; git and ripgrep are what it reaches for.
 # proot-distro gets a normal Linux userland (apt and all) inside the renamed app.

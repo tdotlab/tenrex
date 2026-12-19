@@ -1,6 +1,6 @@
 # CodexLab
 
-Android test app: Termux renamed to `com.cdxlab` (ten characters, the same length as
+Android test app: Termux renamed to `com.tenrex` (ten characters, the same length as
 `com.termux`) with a native Codex chat front end and Codex itself inside, plus the build
 files and notes for unreleased 32-bit Codex work. Private repository: `tdotlab/codex-lab`.
 Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clone
@@ -20,6 +20,14 @@ with a stand-in bootstrap and stand-in Codex binaries, so that APK is not usable
 chat batch T asked for after trying another agent app on an iPhone: a turn's tool calls go into
 one collapsible box instead of a box per call, pictures and files Codex makes show in the chat,
 and the composer can attach photos, videos, camera shots and files.
+
+0.7.3 (branch `claude/project-thread-4b2tlt`) moves the app to its own package, `com.tenrex`, so
+it installs beside the old `com.cdxlab` builds (T keeps one as a spare Termux) instead of
+upgrading them. It is a fresh install: nothing carries over from a `com.cdxlab` app. The
+bootstrap was not recompiled: `rename-bootstrap.py` rewrites the `com.cdxlab` one at the same
+length (see GitHub Actions). Checked under QEMU in Termux's Docker image for both arches, the
+renamed bootstrap side by side with the original: `dpkg --verify` clean, apt, python, perl, git,
+curl and bash run the same, and nothing names `com.cdxlab`. Not yet on a phone.
 
 0.7 is the batch T asked for after 0.6.1: chats reload after an app-server restart instead of
 failing with "thread not found", a retried reply no longer leaves its half-written text behind,
@@ -153,7 +161,7 @@ Bootstraps: `bootstrap-aarch64.zip` `984762a4...3e1a74`, `bootstrap-arm.zip`
   visible to Codex and the reverse.
 - `pkg install` works: `prefix/etc/apt/apt.conf.d/99cdxlab-retarget` runs
   `libexec/cdxlab/retarget.py --apt-hook` on every `.deb` before dpkg unpacks it, rewriting
-  `com.termux` to `com.cdxlab` at the same length. Tested in the builder on Termux's `tree`
+  `com.termux` to `com.tenrex` at the same length. Tested in the builder on Termux's `tree`
   and `jq` for arm (17 and 37 replacements, `dpkg-deb` reads both, no `com.termux` left).
   It needs `python3`, which the bootstrap has; without it apt prints a warning and installs
   unpatched.
@@ -181,12 +189,21 @@ public `tdotlab/codex-logged-in-armv7` repo (free minutes) builds the heavy part
 them as untested prereleases: `ci-bootstrap-<commit>` (both bootstrap zips, compiled from source
 in three chained stages of under 5 h each) and `ci-codex-<version>-<revision>-<commit>` (the armv7
 Codex). Its `bootstrap/bootstrap.sh` is a copy of this repo's, with `PKG` defaulting to
-`com.cdxlab`; keep the two in step. Here, `.github/workflows/apk.yml` only assembles the APKs:
+`com.tenrex`; keep the two in step. Here, `.github/workflows/apk.yml` only assembles the APKs:
 it downloads the release assets named in `ci/apk.env`, takes the arm64 Codex from Termux's own
 package (0.174.0, pinned by SHA-256), retargets both binaries, and runs `run-app.sh` in the
 builder image. A push to `ci/apk.env` or the app sources builds both APKs as artifacts; a manual
 run also publishes them as prerelease `tenrex-<version>`. CI has no armv7 code-mode host, so those
 APKs fall back to direct tools.
+
+`BOOTSTRAP_PKG` in `ci/apk.env` names the package the bootstrap was built for. When it differs
+from `PKG` in `build-app.sh`, the workflow runs `rename-bootstrap.py OLD.zip NEW.zip OLD NEW`
+first (about 15 s). It swaps the name byte for byte (same length only), repacks gzipped man
+pages, fixes the MD5s in `var/lib/dpkg/info/*.md5sums`, and rewrites termux-am's `am.apk`
+with a valid dex checksum and SHA-1. A new name must also sort between the same neighbours in
+that dex's string table (`com.android.shell` < name < `com.termux`), or ART rejects `am`:
+`com.tenrex` does, `com.tnxlab` would not. `ci-bootstrap-f1cec3c` is still the `com.cdxlab`
+build; a bootstrap compiled for `com.tenrex` needs no rename (set `BOOTSTRAP_PKG` to it).
 
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
@@ -195,7 +212,7 @@ and a rising `versionCode` (1180000 + major*10000 + minor*100 + patch; builds up
 118000 + major*100 + minor, all lower). Log: `/home/builder/app.log`, exit code `/home/builder/app.exit`.
 
 `payload/` (gitignored) holds the four binaries, stripped and already rewritten for
-`com.cdxlab` with `retarget.py`: `codex-aarch64` (Termux's package), `codex-armv7` (ours),
+`com.tenrex` with `retarget.py`: `codex-aarch64` (Termux's package), `codex-armv7` (ours),
 and `codex-code-mode-host-{aarch64,armv7}`. The code-mode hosts are optional; without one,
 Codex uses direct tools.
 
