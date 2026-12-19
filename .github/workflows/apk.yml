@@ -23,6 +23,9 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read   # CODEX_AARCH64_RUN: download an earlier run's APK
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +46,8 @@ jobs:
           [ -z "${{ inputs.lab_version }}" ] || LAB_VERSION="${{ inputs.lab_version }}"
           [ -z "${{ inputs.bootstrap_tag }}" ] || BOOTSTRAP_TAG="${{ inputs.bootstrap_tag }}"
           [ -z "${{ inputs.codex_armv7_tag }}" ] || CODEX_ARMV7_TAG="${{ inputs.codex_armv7_tag }}"
-          for v in LAB_VERSION BOOTSTRAP_TAG BOOTSTRAP_PKG CODEX_ARMV7_TAG CODEX_AARCH64_DEB CODEX_AARCH64_SHA256; do
+          for v in LAB_VERSION BOOTSTRAP_TAG BOOTSTRAP_PKG CODEX_ARMV7_TAG CODEX_AARCH64_DEB CODEX_AARCH64_SHA256 \
+                   CODEX_AARCH64_RUN CODEX_AARCH64_RUN_PKG CODEX_AARCH64_RUN_SHA256; do
             echo "$v=${!v}" | tee -a "$GITHUB_ENV"
           done
 
@@ -68,6 +72,22 @@ jobs:
           if [ "$ARCH" = arm ]; then
             gh release download "$CODEX_ARMV7_TAG" -R "$PUBLIC" -p codex -D /tmp/codex
             cp /tmp/codex/codex payload/codex-armv7
+          elif [ -n "$CODEX_AARCH64_RUN" ]; then
+            gh run download "$CODEX_AARCH64_RUN" -n tenrex-arm64 -D /tmp/prev
+            set -- $CODEX_AARCH64_RUN_SHA256
+            for f in codex:$1 codex-code-mode-host:$2; do
+              unzip -p /tmp/prev/*.apk "assets/cdxlab/prefix/bin/${f%%:*}" > "payload/${f%%:*}-aarch64"
+              echo "${f#*:}  payload/${f%%:*}-aarch64" | sha256sum -c
+            done
+            rm -rf /tmp/prev
+            python3 - "$CODEX_AARCH64_RUN_PKG" payload/codex*-aarch64 <<'PY'
+          import sys
+          old = sys.argv[1].encode()
+          for p in sys.argv[2:]:
+              d = open(p, "rb").read()
+              open(p, "wb").write(d.replace(old, b"com.termux"))
+              print(p, d.count(old), "->", "com.termux")
+          PY
           else
             curl -fsSLo /tmp/codex.deb "$TERMUX_REPO/$CODEX_AARCH64_DEB"
             echo "$CODEX_AARCH64_SHA256  /tmp/codex.deb" | sha256sum -c
@@ -136,7 +156,7 @@ jobs:
             echo "::error::release $tag exists; APKs are never replaced, pick another version"; exit 1
           fi
           printf 'Built by the APK workflow, not tested on a phone.\n\nBootstrap: %s\narmv7 Codex: %s\narm64 Codex: %s\nRun: %s\n\n```\n%s\n```\n' \
-            "$BOOTSTRAP_TAG" "$CODEX_ARMV7_TAG" "$CODEX_AARCH64_DEB" \
+            "$BOOTSTRAP_TAG" "$CODEX_ARMV7_TAG" "$CODEX_AARCH64_DEB${CODEX_AARCH64_RUN:+ (from run $CODEX_AARCH64_RUN)}" \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$(cat SHA256SUMS)" > notes.md
           gh release create "$tag" --prerelease --target "$GITHUB_SHA" --title "Tenrex $LAB_VERSION (untested)" \
             --notes-file notes.md ./*.apk SHA256SUMS

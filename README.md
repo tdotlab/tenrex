@@ -190,9 +190,13 @@ them as untested prereleases: `ci-bootstrap-<commit>` (both bootstrap zips, comp
 in three chained stages of under 5 h each) and `ci-codex-<version>-<revision>-<commit>` (the armv7
 Codex). Its `bootstrap/bootstrap.sh` is a copy of this repo's, with `PKG` defaulting to
 `com.tenrex`; keep the two in step. Here, `.github/workflows/apk.yml` only assembles the APKs:
-it downloads the release assets named in `ci/apk.env`, takes the arm64 Codex from Termux's own
-package (0.174.0, pinned by SHA-256), retargets both binaries, and runs `run-app.sh` in the
-builder image. A push to `ci/apk.env` or the app sources builds both APKs as artifacts; a manual
+it downloads the release assets named in `ci/apk.env`, takes the arm64 Codex 0.174.0 (pinned by
+SHA-256), retargets both binaries, and runs `run-app.sh` in the builder image. Termux's repo has
+since dropped 0.174.0 for 0.179.0, which links `libssl.so.4` (OpenSSL 4) and will not start on
+`ci-bootstrap-f1cec3c` (OpenSSL 3). Until a newer bootstrap exists, `CODEX_AARCH64_RUN` points
+at the 0.7.2 APK run: the workflow pulls `codex` and `codex-code-mode-host` out of its
+`tenrex-arm64` artifact (kept until about March 2027), checks both hashes, and turns
+`com.cdxlab` back into `com.termux` before retargeting. Unset it to fall back to the Termux deb. A push to `ci/apk.env` or the app sources builds both APKs as artifacts; a manual
 run also publishes them as prerelease `tenrex-<version>`. CI has no armv7 code-mode host, so those
 APKs fall back to direct tools.
 
