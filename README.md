@@ -2,7 +2,7 @@
 
 Android test app: Termux renamed to `com.tenrex` (ten characters, the same length as
 `com.termux`) with a native Codex chat front end and Codex itself inside, plus the build
-files and notes for unreleased 32-bit Codex work. Private repository: `tdotlab/codex-lab`.
+files and notes for unreleased 32-bit Codex work. Repository: `tdotlab/codex-lab`, licensed GPLv3 (see `LICENSE`; the front end is Termux-derived).
 Codex source changes live as commits in `tdotlab/codex-armv7-source` (local clone
 `../CodexArmv7Source`).
 
@@ -324,8 +324,7 @@ in the container; linked at API 29 because Chromium builds V8 for it, so Android
 `cdxlab-builder` (label `scratch=cdxlab`) and its volume `cdxlab-work` were deleted on
 2026-11-28 to free disk, then recreated the same day for the front-end builds; the bootstraps
 were copied back in from here. They are running now. `codex-wake` stays removed; its source
-changes matched the saved repos, and the old build logs are in
-`C:\Users\ringd\tools\junk\cdxlab-build-logs-2026-11-28`.
+changes matched the saved repos, and the old build logs were kept on the desktop.
 
 To rebuild `codex-code-mode-host`, make a new container from `codex-armv7-build` with:
 
