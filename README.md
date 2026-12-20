@@ -40,8 +40,8 @@ any live chat feature (restart reload, retry rows, chat slash commands, search w
 The armv7 0.7 APK waits on a rebuilt Codex (patches 11-14): its final link hung for over two
 hours after C: had filled up, and was stopped.
 
-0.6.1 added a launcher icon of its own in place of Termux's (an A on a violet tile, the crossbar an
-amber cursor; since the rename a T with an amber cursor as its top bar). 0.6 cut the extra-keys bar to one slim row that no longer swipes. 0.5 was
+0.6.1 added a launcher icon of its own in place of Termux's (an A on a violet tile; later a T with an amber cursor, which was dropped in 0.7.4 for an
+amber `>_` prompt, chevron plus block cursor, centred on near-black). 0.6 cut the extra-keys bar to one slim row that no longer swipes. 0.5 was
 T's 0.4 feedback: short labels ("Luna · Med"), a model sheet that fits and stays open, a
 Settings sheet (usage left or used), the folder chip cut to its name, and the terminal
 restyled with Termux's drawer replaced by ours. Each armv7 build was installed and tested on
