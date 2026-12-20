@@ -1,3 +1,3 @@
 // Codex Lab: Termux's packages are built for com.termux. Each downloaded .deb is rewritten
 // for this app's prefix before dpkg unpacks it. Installed by the app (libexec/cdxlab).
-DPkg::Pre-Install-Pkgs {"if [ -x /data/data/com.tenrex/files/usr/bin/python3 ]; then /data/data/com.tenrex/files/usr/bin/python3 /data/data/com.tenrex/files/usr/libexec/cdxlab/retarget.py --apt-hook; else cat >/dev/null; echo 'tenrex: python3 is missing, packages were not retargeted' >&2; fi";};
+DPkg::Pre-Install-Pkgs {"R=/data/data/com.tenrex/files/usr; if [ -x $R/bin/python3 ] && [ -f $R/libexec/cdxlab/retarget.py ]; then $R/bin/python3 $R/libexec/cdxlab/retarget.py --apt-hook; else cat >/dev/null; echo 'tenrex: python3 or retarget.py is missing, packages were not retargeted' >&2; fi";};

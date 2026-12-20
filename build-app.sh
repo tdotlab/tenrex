@@ -110,7 +110,7 @@ cp "$PAYLOAD"/debs/*.deb "$A/prefix/var/cache/cdxlab/debs/"
 (cd "$A/prefix" && find . -type f | sed 's|^\./||' | sort | while read -r f; do
     case $f in bin/*|libexec/*) mode=755 ;; *) mode=644 ;; esac
     echo "$mode $(stat -c %s "$f") $f"
-done) > "$A/overlay.txt"
+done) | sort -k2,2n > "$A/overlay.txt"  # small files first: the apt hook and its script never land apart
 cat "$A/overlay.txt"
 
 # The native build does not notice a changed .incbin file and would keep an old bootstrap.

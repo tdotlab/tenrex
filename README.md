@@ -219,6 +219,14 @@ the two variables to `apt` and the arch. It refuses if a package that stays depe
 goes. Checked on both bootstraps (arm, aarch64). The real fix belongs in the bootstrap recipe
 in `codex-logged-in-armv7`; until then this runs on every build.
 
+An app updated in place keeps the prefix its first install made, so a phone that ran 0.7.3 still has
+`dpkg-perl` after updating. `frontend/prefix/libexec/cdxlab/fix-prefix.sh` (run by the app after each
+update, log in `var/log/cdxlab-fix-prefix.log`) removes it from an installed prefix the same way. The
+apt hook (`99cdxlab-retarget`) skips with a warning if `retarget.py` is missing instead of failing
+apt. Checked 0.7.5 in an emulated arm64 prefix (qemu, termux-docker rootfs): fresh bootstrap plus
+second stage is clean and `apt install` works; an old-bootstrap prefix reproduces "Unmet
+dependencies" and installs after the script runs.
+
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
 existing file. `LAB_VERSION` (major.minor[.patch], default 0.7) sets `versionName` `0.118.0+lab.<v>`

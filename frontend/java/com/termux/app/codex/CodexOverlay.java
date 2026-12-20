@@ -152,6 +152,27 @@ public final class CodexOverlay {
 
     private static final Object PACKAGES_LOCK = new Object();
 
+    /**
+     * A prefix from an older Tenrex keeps its old bootstrap, whose dpkg-perl Depends on clang
+     * and so makes apt refuse every install. libexec/cdxlab/fix-prefix.sh removes it; it does
+     * nothing on a prefix that does not have it.
+     */
+    private static void fixOldPrefix(Context ctx) {
+        File script = new File(prefix() + "/libexec/cdxlab/fix-prefix.sh");
+        if (!script.isFile()) return;
+        try {
+            new File(prefix() + "/var/log").mkdirs();
+            ProcessBuilder pb = new ProcessBuilder(prefix() + "/bin/sh", script.getPath())
+                .directory(new File(home())).redirectErrorStream(true)
+                .redirectOutput(new File(prefix() + "/var/log/cdxlab-fix-prefix.log"));
+            pb.environment().clear();
+            pb.environment().putAll(environment(ctx));
+            Process p = pb.start();
+            p.getOutputStream().close();
+            p.waitFor();
+        } catch (Exception ignored) {}
+    }
+
     public static String sshdPath() { return prefix() + "/bin/sshd"; }
 
     /**
@@ -164,6 +185,7 @@ public final class CodexOverlay {
         final Context app = ctx.getApplicationContext();
         new Thread(() -> {
             synchronized (PACKAGES_LOCK) {
+                fixOldPrefix(app);
                 File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
                 if (debs == null || debs.length == 0) return;
                 File stamp = new File(prefix() + "/var/lib/cdxlab/packages.stamp");
