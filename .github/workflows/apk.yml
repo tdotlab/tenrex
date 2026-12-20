@@ -17,6 +17,7 @@ on:
       - run-app.sh
       - fetch-debs.py
       - rename-bootstrap.py
+      - fix-bootstrap.py
       - .github/workflows/apk.yml
 
 jobs:
@@ -47,7 +48,7 @@ jobs:
           [ -z "${{ inputs.bootstrap_tag }}" ] || BOOTSTRAP_TAG="${{ inputs.bootstrap_tag }}"
           [ -z "${{ inputs.codex_armv7_tag }}" ] || CODEX_ARMV7_TAG="${{ inputs.codex_armv7_tag }}"
           for v in LAB_VERSION BOOTSTRAP_TAG BOOTSTRAP_PKG CODEX_ARMV7_TAG CODEX_AARCH64_DEB CODEX_AARCH64_SHA256 \
-                   CODEX_AARCH64_RUN CODEX_AARCH64_RUN_PKG CODEX_AARCH64_RUN_SHA256; do
+                   CODEX_AARCH64_RUN CODEX_AARCH64_RUN_PKG CODEX_AARCH64_RUN_SHA256 DROP_PACKAGES; do
             echo "$v=${!v}" | tee -a "$GITHUB_ENV"
           done
 
@@ -62,8 +63,9 @@ jobs:
           if [ "${BOOTSTRAP_PKG:-$PKG}" != "$PKG" ]; then
             python3 rename-bootstrap.py "bootstrap-$ARCH.zip" renamed.zip "$BOOTSTRAP_PKG" "$PKG"
             mv renamed.zip "bootstrap-$ARCH.zip"
-            sha256sum "bootstrap-$ARCH.zip"
           fi
+          python3 fix-bootstrap.py "bootstrap-$ARCH.zip" "/data/data/$PKG/files/usr" "$ARCH" $DROP_PACKAGES
+          sha256sum "bootstrap-$ARCH.zip"
           unzip -l "bootstrap-$ARCH.zip" | tail -1
 
       - name: Codex

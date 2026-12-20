@@ -209,6 +209,16 @@ that dex's string table (`com.android.shell` < name < `com.termux`), or ART reje
 `com.tenrex` does, `com.tnxlab` would not. `ci-bootstrap-f1cec3c` is still the `com.cdxlab`
 build; a bootstrap compiled for `com.tenrex` needs no rename (set `BOOTSTRAP_PKG` to it).
 
+After the rename, `fix-bootstrap.py BOOTSTRAP.zip PREFIX ARCH DROP...` repairs two faults of
+`ci-bootstrap-f1cec3c`: it ships `dpkg-perl`, which Depends on `clang` (not installed), so apt
+refused every install ("Unmet dependencies"); and its second stage has empty
+`TERMUX_PACKAGE_MANAGER`/`TERMUX_PACKAGE_ARCH`, so no postinst ran on first launch (no
+editor/pager alternatives, no Python bytecode). `DROP_PACKAGES` in `ci/apk.env` lists what goes
+(`dpkg-perl dpkg-scanpackages`); the script removes them as `dpkg --remove` would and sets
+the two variables to `apt` and the arch. It refuses if a package that stays depends on one that
+goes. Checked on both bootstraps (arm, aarch64). The real fix belongs in the bootstrap recipe
+in `codex-logged-in-armv7`; until then this runs on every build.
+
 `run-app.sh` copies `build-app.sh`, `frontend/` and `payload/` into the builder, runs the
 build detached and waits. With `OUT` it copies the APK here and refuses to replace an
 existing file. `LAB_VERSION` (major.minor[.patch], default 0.7) sets `versionName` `0.118.0+lab.<v>`
