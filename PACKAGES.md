@@ -1,38 +1,38 @@
 # What goes in our app
 
-The running list for T's own Termux app (Tenrex, package `com.tenrex`). When T picks
+The running list for the maintainer's own Termux app (Tenrex, package `com.tenrex`). When the maintainer picks
 something, add it under "Next build". Listing it here changes no build: `bootstrap.sh`
 (`EXTRA=`) is edited when the next build is actually ordered.
 
 ## Where it is headed
 
-T's picture (2026-11-28): one app that is both the terminal and a graphical front end for
-Codex, not just a renamed Termux with Codex preinstalled. T is also interested in the Android
+The maintainer's picture (2026-11-28): one app that is both the terminal and a graphical front end for
+Codex, not just a renamed Termux with Codex preinstalled. The maintainer is also interested in the Android
 development itself. Built 2026-11-28 as the 0.3 APKs: a native chat over `codex app-server`
-beside the full terminal (README, The app). 0.3 ran on T's S25; 0.4 (2026-11-29) merges
+beside the full terminal (docs/ARCHITECTURE.md). 0.3 ran on a 64-bit phone; 0.4 (2026-11-29) merges
 the two into one activity with Chat and Terminal tabs.
 
-Names T has given: the app is **Tenrex** (2026-12-04; it was Abrax, a working name, from 0.4
+Names the maintainer has given: the app is **Tenrex** (2026-12-04; it was Abrax, a working name, from 0.4
 to 0.7), spelled with an x on purpose, in the line of codex and termux. The package is
 `com.tenrex` from 0.7.3 (2026-12-19), so Tenrex installs beside the old `com.cdxlab` builds,
-which T keeps as a spare Termux. **Lemux** is the name for the future Hermes app, which
+which stay installed as a spare Termux. **Lemux** is the name for the future Hermes app, which
 stays out of this APK.
 
-Keep our Codex fork current with upstream (T, 2026-11-29). Steps: `ARMV7.md` in
+Keep our Codex fork current with upstream (maintainer, 2026-11-29). Steps: `ARMV7.md` in
 `codex-armv7-source`. Checked that day: newest upstream tag `rust-v0.174.0-alpha.9`, our base.
 
 ## Next build
 
 | Item | arm64 | 32-bit ARM | Notes |
 | --- | --- | --- | --- |
-| QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the A10e a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
+| QEMU | yes | wanted | arm64: Termux publishes `qemu-system-x86-64-headless` 11.1.3 (45 packages with dependencies, 453 MiB installed). 32-bit: Termux's recipes exclude `arm`, and QEMU 11.0 [dropped all 32-bit hosts](https://www.qemu.org/docs/master/about/removed-features.html). On the 32-bit test phone a patched Debian `qemu-user-static` 7.2.22 runs natively in main Termux (kept on the phone, not here); that is user mode, which runs x86 programs and cannot boot a machine. System QEMU from proot-distro Debian ([armhf, trixie 10.0](https://packages.debian.org/trixie/qemu-system-x86)) is untried. Emulated targets not chosen. |
 
 ### Fixes and features waiting for the next version
 
-Collect them here; build only when T asks for a version (T, 2026-11-29: not one per bug).
+Collect them here; build only when the maintainer asks for a version (2026-11-29: not one per bug).
 The rename to Tenrex is in the source (2026-12-04) and ships with the next build. The five
 listed after 0.6.1 (reload after an app-server restart, retried replies, OpenSSH on 8023,
-slash commands, searching past chats) went into 0.7 (README, The app); nothing else waits.
+slash commands, searching past chats) went into 0.7 (docs/ARCHITECTURE.md); nothing else waits.
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
@@ -47,11 +47,10 @@ aarch64 index:
 - Our four unreleased 32-bit patches are not in Termux's build.
 - Termux publishes no `codex` for `arm`. Our own 32-bit build is rewritten the same way.
 - Done in 0.3 for Codex and both code-mode hosts (`payload/`), and for anything later
-  installed with `pkg` through the apt hook (README, The app). Not yet run on a phone.
+  installed with `pkg` through the apt hook (docs/ARCHITECTURE.md). Not yet run on a phone.
 
-Compiling Codex from source here is still short of room: Docker's disk lives on `C:`, which
-has about 24 GB free (late 2026-11-28). The space freed inside Docker reaches
-`C:` only after its disk file is compacted (not done).
+Compiling Codex from source on the old desktop ran short of room (its Docker disk had about 24 GB free on 2026-11-28). The space freed inside Docker reaches
+the host only after its disk file is compacted (not done).
 
 ## In the current APKs
 
@@ -64,7 +63,7 @@ Termux's own base set: apt, bash, libbz2, command-not-found, proot, coreutils, d
 
 ## Left out
 
-Hermes (T, 2026-11-28): it installs in proot-distro Debian, so it stays out of the APK.
+Hermes (maintainer, 2026-11-28): it installs in proot-distro Debian, so it stays out of the APK.
 
 ## Trim candidates
 
