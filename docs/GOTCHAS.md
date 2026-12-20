@@ -1,0 +1,82 @@
+# Gotchas
+
+Things that already cost time. Fix the entry if the world changes; do not delete it silently.
+
+## Package rename
+
+The package id must be exactly 10 characters (like `com.termux`) so byte-patching binaries
+works. In termux-am's `am.apk` the app name sits in a sorted dex string table between
+`com.android.shell` and `com.termux`; a name outside that range makes ART reject the dex
+(`com.tnxlab` fails; `com.tenrex`, `com.lmxlab`, `com.hermit` pass). `rename-bootstrap.py`
+fixes the dex checksum and SHA-1 but cannot fix the ordering. `retarget.py`'s apt hook does
+not fix dex checksums if it ever rewrites a termux-am deb.
+
+## The bootstrap
+
+`ci-bootstrap-f1cec3c` ships `dpkg-perl` (Depends on `clang`, not installed): apt then refuses
+every install with "Unmet dependencies". Its second stage ran with empty
+`TERMUX_PACKAGE_MANAGER` and `TERMUX_PACKAGE_ARCH`, so no postinst ran on first launch. Both
+are patched around in the APK build. Never trust a green recipe exit code: search the
+unpacked zip for `/data/data/com.termux` after a rebuild (the `termux-tools` problem passed
+a successful exit).
+
+An app updated in place keeps the first-install prefix; the bootstrap is never extracted
+twice. Test bootstrap changes with a fresh install.
+
+Bootstrap stage gotchas: `nano-editor.org` times out from runners (nano comes from
+`ftp.gnu.org`); Maven Central returns 429 (the stage script retries); the workflow token once
+refused a tag (the release falls back to `main`).
+
+## Codex binaries
+
+Termux's repo dropped codex 0.174.0 (all mirrors 404). 0.179.0 needs `libssl.so.4` (OpenSSL
+4) and will not run on a bootstrap with OpenSSL 3. The workaround pulls 0.174.0 out of an
+older CI run's artifact, which expires about March 2027 (see STATUS.md). A newer arm64 Codex
+needs a newer bootstrap.
+
+## Build and CI
+
+- Actions artifact storage fills up: each APK run adds roughly 570 MB (two APKs plus bootstrap
+  inputs). Prune old artifacts before running again. Upload failures read "Artifact storage
+  quota has been hit" and break every repo on the account, not just this one.
+- Docker Hub returns 429 from the cloud boxes: pull via `mirror.gcr.io/library/<image>` (or
+  `mirror.gcr.io/termux/termux-docker`). Docker is installed but the daemon is not running;
+  start it with `dockerd >/tmp/dockerd.log 2>&1 &` as root.
+- From the cloud session: `gh release download` uses GraphQL, which is blocked; use REST
+  (`releases/tags/<tag>`, then `assets/<id>` with `Accept: application/octet-stream`).
+  Creating releases is refused (403): dispatch the workflow instead (REST
+  `actions/workflows/apk.yml/dispatches`), which publishes the prerelease from inside Actions.
+  Actions API paths for workflow permissions are blocked by the proxy; runs, jobs and logs
+  work, logs only after a job ends.
+- Push with `[skip ci]` when the tags a workflow needs do not exist yet.
+- `build-app.sh` deletes `app/build` first and checks the APK contains the bootstrap: the
+  native build does not notice a changed bootstrap file, and one rebuild silently produced
+  the previous APK.
+- `build/fetch.sh` in the recipe repo runs `git clean -fdq` on the prepared checkout.
+
+## Emulation checks (no phone needed)
+
+Termux's own docker image plus qemu-user-static reproduces first launch well enough to test
+bootstrap and prefix changes: `apt-get install qemu-user-static`, start `dockerd`, pull
+`mirror.gcr.io/termux/termux-docker:aarch64` (or `:arm`), `docker export` to a directory,
+mount `binfmt_misc` as root and register `qemu-aarch64` with flags `POF` (no
+`--privileged`). Extract the bootstrap zip (inside the APK as `lib/<abi>/libtermux-bootstrap.so`;
+the zip starts at the first `PK` header) into `data/data/com.tenrex/files/usr`, apply
+`SYMLINKS.txt` (target is the left column, link the right), copy the overlay assets,
+`chown` to 1000 and run with `chroot --userspec=1000:1000` (Termux scripts refuse root, and a
+root run leaves a stale second-stage `.lock`). Create `data/data/com.tenrex/cache`. The
+second stage takes about 2 minutes under qemu. proot plus qemu 8.2 fails on `faccessat2`.
+
+## Front end
+
+`account/read` reports `requiresOpenaiAuth: true` even when signed in, so sign-in shows only
+when `account` is null. Approval requests offer `accept`, an "always allow this command
+prefix" amendment and `cancel`, not `decline` or `acceptForSession`. The arm64 Codex
+(0.172.0/0.174.0) has not been probed for these.
+When the activity is created in the background (launched over a locked screen) Android
+refuses to start the terminal service; the patch binds it in `onResume` instead.
+
+## 32-bit specifics
+
+V8 for armv7 has no prebuilt; code mode needs a source build (about 2 h). `Temporal` and
+`WebAssembly` are `undefined` in a code cell on the phone. See [CODEX-ARMV7.md](CODEX-ARMV7.md).

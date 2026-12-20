@@ -2,7 +2,7 @@
 
 Source read: 0.174.0-alpha.9 plus the release patches, in the `codex-wake` container (since
 removed; the source is in `codex-armv7-source`).
-Phone: Galaxy A10e, read-only checks. Changes are compiled and tested on x86-64 only; nothing
+Phone: a 32-bit ARMv7 test phone, read-only checks. Changes are compiled and tested on x86-64 only; nothing
 has been run or benchmarked on the phone; the one change made there is under Hooks prompt.
 
 ## Hooks prompt
@@ -22,7 +22,7 @@ Stop.
   0 with `--disable hooks`. The TUI prompt itself was not run with the flag.
 - No Supermemory login was found on the phone (no key in the SSH environment, no
   `credentials.json` under the home folder, four levels deep).
-- Applied 2026-11-28 at T's word, on the phone: `hooks.json` renamed to `hooks.json.off`, the
+- Applied 2026-11-28 at the maintainer's word, on the phone: `hooks.json` renamed to `hooks.json.off`, the
   Supermemory server removed from `config.toml` (backup `config.toml.bak-2026-11-28`). `hooks/list`
   then returned 0 hooks.
 
@@ -54,11 +54,11 @@ Not worth chasing: the release profile (thin LTO, 4 codegen units) is the one up
   `codex-code-mode-host`, which Codex looks for beside its own executable
   (`install-context/src/lib.rs`). The `code_mode_host` feature is on by default.
 - rusty_v8 publishes no 32-bit ARM prebuilt (denoland/rusty_v8#1993), so V8 152.2.0 is built
-  from source. Done 2026-11-28: the host binary cross-compiles and links (README, Code mode).
+  from source. Done 2026-11-28: the host binary cross-compiles and links (docs/CODEX-ARMV7.md, Code mode).
   crates.io `v8` was enough; OpenAI's fork was not needed. Only plugin UI isolates insist on
   the V8 sandbox (`code-mode-runtime/src/ui/mod.rs`), so those will refuse to start on 32-bit.
 - Runs on the phone (2026-11-28, from a separate test folder): JIT works, 21 MB peak host
-  memory in one small test, approvals still apply to nested commands. Numbers in README.
+  memory in one small test, approvals still apply to nested commands. Numbers in docs/CODEX-ARMV7.md.
 
 ## Next build
 
@@ -72,7 +72,7 @@ Done in source and tested on x86-64 (commits in `codex-armv7-source`, exports in
 5. Code mode host binary.
 
 Still to do at the phone compile: NEON (`-C target-feature=+neon` in the armv7 RUSTFLAGS of
-the `codex` build). Then one compile of `codex` with patches 1-4, only on T's word.
+the `codex` build). Then one compile of `codex` with patches 1-4, only on the maintainer's word.
 
 Not yet audited: repeated config and certificate loading seen in the logs, memory use, the sandbox
 fence.
@@ -92,7 +92,7 @@ All of `frontend/java` read (about 5,000 lines) before 0.7. Fixed in 0.7:
 - The drawer search showed snippets with line breaks; they are flattened to one line.
 
 Checked and left alone: Back closes the drawer, then dictation, then Terminal to Chat, then
-leaves (on the A10e, 0.7); `/search` from the slash menu opens the drawer with the keyboard on
-the search field (A10e). The thread-not-found retry, turn bookkeeping (`expectTurn`, the 5 s
+leaves (on the 32-bit test phone, 0.7); `/search` from the slash menu opens the drawer with the keyboard on
+the search field (32-bit test phone). The thread-not-found retry, turn bookkeeping (`expectTurn`, the 5 s
 give-up) and `thread/unsubscribe` on leave read correctly but need a signed-in session with a
-restarted app-server to exercise, which was not done on the A10e.
+restarted app-server to exercise, which was not done on the test phone.
