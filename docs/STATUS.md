@@ -5,10 +5,11 @@ Git. Whoever changes the build or the app updates this in the same commit.
 
 ## Where the code is
 
-`main` is 0.7.3 (`021882e`, GPLv3 added). 0.7.4 and 0.7.5 are on the unmerged branch
-`claude/project-thread-syj7c7` (tip `16344ec`); the docs branch `claude/project-thread-87qits`
-sits on top of it. Nothing after 0.7.3 has been merged to `main`. The app source is
-Termux-derived, so everything distributed from it is GPLv3.
+`main` is 0.7.5 (merged 2026-12-20 with these docs). The older branches
+(`claude/project-thread-*`) are already contained in it and can be ignored. The app source is
+Termux-derived, so everything distributed from it is GPLv3. A push to `main` that touches
+`frontend/`, `ci/apk.env` or the build scripts starts an APK build (about 570 MB of
+artifacts), so put `[skip ci]` in the commit message of docs and config-only merges.
 
 ## What exists
 
