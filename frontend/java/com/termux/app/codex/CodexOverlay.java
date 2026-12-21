@@ -105,8 +105,17 @@ public final class CodexOverlay {
         return new File(codexPath()).canExecute() && stampFor(ctx).equals(readText(stampFile()));
     }
 
-    /** Blocking; call off the main thread. Throws with a readable message on failure. */
+    private static final Object INSTALL_LOCK = new Object();
+
+    /** Blocking; call off the main thread. Throws with a readable message on failure. One at a
+     *  time: the app closed and opened again mid-install would write the same files twice over. */
     public static void install(Context ctx, Progress progress) throws Exception {
+        synchronized (INSTALL_LOCK) {
+            if (!isCurrent(ctx)) copyFiles(ctx, progress);
+        }
+    }
+
+    private static void copyFiles(Context ctx, Progress progress) throws Exception {
         AssetManager am = ctx.getAssets();
         List<String[]> entries = new ArrayList<>();
         long total = 0;
@@ -127,7 +136,8 @@ public final class CodexOverlay {
             if (parent != null && !parent.isDirectory() && !parent.mkdirs())
                 throw new Exception("cannot create " + parent);
             File tmp = new File(dest.getPath() + ".cdxlab-new");
-            try (InputStream in = am.open(ASSET_ROOT + "/" + rel); OutputStream out = new FileOutputStream(tmp)) {
+            boolean ok = false;
+            try (InputStream in = am.open(ASSET_ROOT + "/" + rel); FileOutputStream out = new FileOutputStream(tmp)) {
                 int n;
                 long lastReport = 0;
                 while ((n = in.read(buf)) > 0) {
@@ -138,9 +148,18 @@ public final class CodexOverlay {
                         progress.onProgress(rel, done, total);
                     }
                 }
+                Os.chmod(tmp.getPath(), mode);
+                // On disk before the stamp says so: a phone that dies now must not come back
+                // with an empty codex and a stamp that calls it installed.
+                out.getFD().sync();
+                ok = true;
+            } finally {
+                if (!ok) tmp.delete(); // a full disk gets its space back
             }
-            Os.chmod(tmp.getPath(), mode);
-            if (!tmp.renameTo(dest)) throw new Exception("cannot replace " + dest);
+            if (!tmp.renameTo(dest)) {
+                tmp.delete();
+                throw new Exception("cannot replace " + dest);
+            }
         }
         File stamp = stampFile();
         File sp = stamp.getParentFile();
@@ -237,9 +256,12 @@ public final class CodexOverlay {
 
     static String readText(File f) {
         try (InputStream in = new java.io.FileInputStream(f)) {
-            byte[] b = new byte[(int) Math.min(f.length(), 1 << 20)];
-            int n = in.read(b);
-            return n <= 0 ? "" : new String(b, 0, n, StandardCharsets.UTF_8).trim();
+            // Not by the file's length: the ones in /proc say 0.
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while (b.size() < 1 << 20 && (n = in.read(buf)) > 0) b.write(buf, 0, n);
+            return b.toString("UTF-8").trim();
         } catch (Exception e) {
             return "";
         }

@@ -92,7 +92,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     private View mStatusBar, mEmpty, mChatColumn, mTerminalArea;
     boolean mTerminalTab;
 
-    String mThreadId;
+    OpenChat mChat = new OpenChat();
+    String mThreadId;                   // mChat's id
+    private final Set<String> mOtherThreads = new HashSet<>(); // chats we know and are not showing
     private String mThreadName, mTurnId;
     private boolean mAwaiting;          // sent, turn not started yet
     private long mTurnStartedAt;
@@ -306,6 +308,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     private void onReady() {
         hideBanner();
         mClient.request("account/read", new JSONObject(), (r, e) -> {
+            if (mClient.getState() != CodexClient.State.READY) return; // it stopped before it answered
             JSONObject acct = r == null ? null : r.optJSONObject("account");
             boolean needed = r == null || r.optBoolean("requiresOpenaiAuth", true);
             if (acct == null && needed && r != null) {
@@ -338,7 +341,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         String tid = str(p, "threadId");
         // Only the open chat's events; a chat we left may still be streaming. While a new chat's
         // thread/start is on its way the id is not known yet, so those pass.
-        if (tid != null && !tid.equals(mThreadId) && !(mThreadId == null && mAwaiting)) return;
+        if (tid != null && !tid.equals(mThreadId)
+            && !(mThreadId == null && mAwaiting && !mOtherThreads.contains(tid))) return;
         if (mRetry != null && method.startsWith("item/")) mRetry = null;
         switch (method) {
             case "turn/started": {
@@ -534,7 +538,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     public void onServerRequest(Object id, String method, JSONObject p) {
         String tid = str(p, "threadId");
         if (tid != null && !tid.equals(mThreadId)) {
-            mClient.respondError(id, "That chat is not open in " + APP_NAME);
+            // A question for the user waits: the server sends it again when that chat is opened.
+            if (ServerRequests.asksUser(method)) toast("Another chat is waiting for your answer");
+            else mClient.respondError(id, "That chat is not open in " + APP_NAME);
             return;
         }
         mRequests.show(id, method, p);
@@ -556,19 +562,25 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (!id.equals(mThreadId)) leave();
         clearChat();
         mThreadId = id;
+        final OpenChat chat = mChat;
+        chat.id = id;
         refreshHeader();
         banner("Opening chat", false);
         mClient.request("thread/resume", obj("threadId", id), (r, e) -> {
-            if (!id.equals(mThreadId)) return;
+            if (chat != mChat) return;
             hideBanner();
             if (e != null || r == null) {
+                // Codex stopped: the chat is fine, and is opened again with the next start.
+                if (mClient.getState() != CodexClient.State.READY) { mDetached = true; return; }
+                clearChat();
                 mThreadId = null;
                 mPrefs.edit().remove("lastThread").apply();
                 refreshHeader();
                 mTranscript.notice("Could not open that chat: " + message(e), true);
                 return;
             }
-            applyThreadResponse(r);
+            applyThreadResponse(r, false);
+            mApprovals.chatOpened(chat, r, false);
             loadHistory(r.optJSONObject("thread"));
         });
     }
@@ -582,42 +594,44 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     /** Loads the open chat into the server again (after it was unloaded) without its history. */
-    private void reattach(Runnable then, ChatItem u) {
-        final String id = mThreadId;
-        JSONObject p = obj("threadId", id);
+    private void reattach(OpenChat chat, ChatItem u, OpenChat.Use then) {
+        JSONObject p = obj("threadId", chat.id);
         put(p, "excludeTurns", true);
         mClient.request("thread/resume", p, (r, e) -> {
-            if (!id.equals(mThreadId)) return;
-            if (r == null) { failed(u, e); return; }
-            mDetached = false;
-            // A folder picked while detached still applies to the next turn.
-            boolean dirty = mFolder.mCwdDirty;
-            String cwd = mFolder.mCwd;
-            applyThreadResponse(r);
-            if (dirty) { mFolder.mCwd = cwd; mFolder.mCwdDirty = true; }
-            mApprovals.mModeSent = false;
-            then.run();
+            if (r == null) { failed(chat, u, e); return; }
+            chat.cwd = str(r, "cwd");
+            mApprovals.chatOpened(chat, r, false);
+            if (chat == mChat) {
+                mDetached = false;
+                applyThreadResponse(r, true);
+            }
+            then.with(chat);
         });
     }
 
     /** Runs then once the open chat is loaded in the server (reattaching first if needed). */
-    void withThread(Runnable then) {
-        if (mDetached) reattach(then, null);
-        else then.run();
+    void withThread(OpenChat.Use then) {
+        if (mDetached) reattach(mChat, null, then);
+        else then.with(mChat);
     }
 
-    private void applyThreadResponse(JSONObject r) {
+    /** keepFolder: a folder picked since the request still applies to the next turn. */
+    private void applyThreadResponse(JSONObject r, boolean keepFolder) {
         JSONObject t = r.optJSONObject("thread");
         if (t != null) {
             mThreadId = t.optString("id");
+            mChat.id = mThreadId;
             String name = str(t, "name");
             if (name != null) mThreadName = name;
         }
         mModels.mServerModel = str(r, "model");
         mModels.mServerEffort = str(r, "reasoningEffort");
         String cwd = str(r, "cwd");
-        if (cwd != null) mFolder.mCwd = cwd;
-        mFolder.mCwdDirty = false;
+        mChat.cwd = cwd;
+        if (!keepFolder || !mFolder.mCwdDirty) {
+            if (cwd != null) mFolder.mCwd = cwd;
+            mFolder.mCwdDirty = false;
+        }
         if (mThreadId != null) mPrefs.edit().putString("lastThread", mThreadId).apply();
         refreshChips();
         refreshHeader();
@@ -658,6 +672,10 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     private void clearChat() {
+        if (mThreadId != null) mOtherThreads.add(mThreadId);
+        mChat = new OpenChat();
+        mExpectSeq++;
+        mFolder.mCwdDirty = false;
         mTranscript.clear();
         mFinishedTurns.clear();
         mTurnId = null;
@@ -666,7 +684,6 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mThreadName = null;
         mModels.mServerModel = null;
         mModels.mServerEffort = null;
-        mApprovals.mModeSent = false;
         mStopping = false;
         mRetry = null;
         mLastError = null;
@@ -703,8 +720,9 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     /** Its answer: the turn, if it came with one; otherwise turn/started follows shortly. */
-    void turnRequested(JSONObject r, JSONObject e) {
-        if (r == null) { failed(null, e); return; }
+    void turnRequested(OpenChat chat, JSONObject r, JSONObject e) {
+        if (r == null) { failed(chat, null, e); return; }
+        if (chat != mChat) return;
         JSONObject t = r.optJSONObject("turn");
         if (t != null && mTurnId == null && !mFinishedTurns.contains(t.optString("id"))) {
             mTurnId = t.optString("id");
@@ -725,8 +743,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     /** Runs then with a chat open and loaded, starting a new one if there is none. */
-    void ensureThread(Runnable then) {
-        if (mThreadId == null) startThread(then, null);
+    void ensureThread(OpenChat.Use then) {
+        if (mThreadId == null) startThread(null, then);
         else withThread(then);
     }
 
@@ -770,52 +788,83 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mThreadId == null) {
             mAwaiting = true;
             updateWorking();
-            startThread(() -> startTurn(u, false), u);
+            startThread(u, chat -> startTurn(chat, u, false));
         } else if (mDetached) {
             mAwaiting = true;
             updateWorking();
-            reattach(() -> startTurn(u, false), u);
+            reattach(mChat, u, chat -> startTurn(chat, u, false));
         } else if (mTurnId != null) {
-            steer(u);
+            steer(mChat, u);
         } else {
-            startTurn(u, false);
+            startTurn(mChat, u, false);
         }
         refreshHeader();
         return true;
     }
 
-    private void startThread(Runnable then, ChatItem u) {
+    /** Whatever is sent before the new chat has its id waits for it, in order. If the user has
+     *  moved on by then it still goes to that chat, only without touching the screen. */
+    private void startThread(ChatItem u, OpenChat.Use then) {
+        final OpenChat chat = mChat;
+        if (chat.starting != null) { chat.starting.add(new OpenChat.Waiting(u, then)); return; }
+        chat.starting = new ArrayList<>();
+        chat.starting.add(new OpenChat.Waiting(u, then));
         JSONObject p = new JSONObject();
         if (mModels.mModel != null) put(p, "model", mModels.mModel);
         put(p, "cwd", mFolder.mCwd);
-        mApprovals.mModeSent = false;
-        mApprovals.putMode(p, false);
+        mApprovals.putStart(p);
+        final boolean defaults = !p.has("approvalPolicy");
         mClient.request("thread/start", p, (r, e) -> {
-            if (r == null) { failed(u, e); return; }
-            applyThreadResponse(r);
-            then.run();
+            List<OpenChat.Waiting> waiting = chat.starting;
+            chat.starting = null;
+            JSONObject t = r == null ? null : r.optJSONObject("thread");
+            if (t == null) {
+                // Last first: each puts its text ahead of what is in the box already.
+                for (int i = waiting.size() - 1; i >= 0; i--) failed(chat, waiting.get(i).message, e);
+                return;
+            }
+            chat.id = t.optString("id");
+            chat.cwd = str(r, "cwd");
+            mApprovals.chatOpened(chat, r, defaults);
+            if (chat == mChat) applyThreadResponse(r, true);
+            else mOtherThreads.add(chat.id);
+            for (OpenChat.Waiting w : waiting) w.use.with(chat);
         });
     }
 
-    private void startTurn(ChatItem u, boolean retried) {
-        mAwaiting = true;
-        updateWorking();
-        JSONObject p = obj("threadId", mThreadId);
+    private void startTurn(OpenChat chat, ChatItem u, boolean retried) {
+        if (chat == mChat) {
+            mAwaiting = true;
+            mExpectSeq++;
+            updateWorking();
+        }
+        mApprovals.prepare(chat, () -> sendTurn(chat, u, retried));
+    }
+
+    private void sendTurn(OpenChat chat, ChatItem u, boolean retried) {
+        JSONObject p = obj("threadId", chat.id);
         put(p, "input", input(u.text.toString(), u.files));
         put(p, "clientUserMessageId", u.clientId);
         if (mModels.mModel != null) put(p, "model", mModels.mModel);
         if (mModels.mEffort != null) put(p, "effort", mModels.mEffort);
-        final boolean sentCwd = mFolder.mCwdDirty;
-        if (sentCwd) put(p, "cwd", mFolder.mCwd);
-        mApprovals.putMode(p, true);
+        final String cwd = chat == mChat && mFolder.mCwdDirty ? mFolder.mCwd : null;
+        if (cwd != null) put(p, "cwd", cwd);
+        mApprovals.putTurn(chat, p);
         mClient.request("turn/start", p, (r, e) -> {
             if (r == null) {
                 // The server lost the chat (unloaded, or restarted under us): load it, try once more.
-                if (!retried && message(e).contains("thread not found")) { reattach(() -> startTurn(u, true), u); return; }
-                failed(u, e);
+                if (!retried && message(e).contains("thread not found")) {
+                    reattach(chat, u, c -> startTurn(c, u, true));
+                    return;
+                }
+                failed(chat, u, e);
                 return;
             }
-            if (sentCwd) mFolder.mCwdDirty = false;
+            if (chat != mChat) return;
+            if (cwd != null) {
+                chat.cwd = cwd;
+                if (cwd.equals(mFolder.mCwd)) mFolder.mCwdDirty = false;
+            }
             JSONObject t = r.optJSONObject("turn");
             if (t != null && mTurnId == null && !mFinishedTurns.contains(t.optString("id"))) {
                 mTurnId = t.optString("id");
@@ -826,15 +875,29 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         });
     }
 
-    private void steer(ChatItem u) {
-        JSONObject p = obj("threadId", mThreadId);
+    /** Gives the chat the approval mode ahead of a request that cannot carry it, then runs then. */
+    void applyMode(OpenChat chat, Runnable then) {
+        mApprovals.prepare(chat, () -> {
+            JSONObject p = obj("threadId", chat.id);
+            mApprovals.putTurn(chat, p);
+            if (p.length() == 1) { then.run(); return; }
+            mClient.request("thread/settings/update", p, (r, e) -> {
+                if (r == null) failed(chat, null, e);
+                else then.run();
+            });
+        });
+    }
+
+    private void steer(OpenChat chat, ChatItem u) {
+        JSONObject p = obj("threadId", chat.id);
         put(p, "input", input(u.text.toString(), u.files));
         put(p, "clientUserMessageId", u.clientId);
         put(p, "expectedTurnId", mTurnId);
         mClient.request("turn/steer", p, (r, e) -> {
             if (r != null) return;
-            if (mTurnId == null) startTurn(u, false); // the turn ended in between: start a new one
-            else failed(u, e);
+            // The turn ended in between: start a new one.
+            if (chat != mChat || mTurnId == null) startTurn(chat, u, false);
+            else failed(chat, u, e);
         });
     }
 
@@ -844,22 +907,30 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         put(p, "turnId", mTurnId);
         mStopping = true;
         updateWorking();
+        final OpenChat chat = mChat;
         mClient.request("turn/interrupt", p, (r, e) -> {
-            if (e == null) return;
+            if (e == null || chat != mChat) return;
             mStopping = false;
             updateWorking();
             toast("Could not stop: " + message(e));
         });
     }
 
-    /** A request failed: u (the message it carried, if any) goes back into the box. */
-    void failed(ChatItem u, JSONObject e) {
-        mAwaiting = false;
+    /** A request failed: u (the message it carried, if any) goes back into the box, ahead of
+     *  anything typed since. */
+    void failed(OpenChat chat, ChatItem u, JSONObject e) {
         if (u != null) {
-            mTranscript.remove(u);
-            if (mComposer.mInput.getText().length() == 0) mComposer.mInput.setText(u.text);
+            if (chat == mChat) mTranscript.remove(u);
+            String typed = mComposer.mInput.getText().toString();
+            mComposer.mInput.setText(typed.trim().isEmpty() || u.text.length() == 0 ? u.text + typed : u.text + "\n\n" + typed);
+            mComposer.mInput.setSelection(mComposer.mInput.length());
             if (u.files != null && !u.files.isEmpty()) mComposer.restoreAttachments(u.files);
         }
+        if (chat != mChat) {
+            toast((u != null ? "Not sent to the other chat: " : "") + message(e));
+            return;
+        }
+        mAwaiting = false;
         mTranscript.notice((u != null ? "Not sent: " : "") + message(e), true);
         updateWorking();
     }

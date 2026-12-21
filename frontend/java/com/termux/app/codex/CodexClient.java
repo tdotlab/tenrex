@@ -105,7 +105,12 @@ public final class CodexClient {
                 .put("experimentalApi", true).put("requestAttestation", false));
         } catch (JSONException ignored) {}
         request("initialize", params, (result, error) -> {
+            if (proc != mProcess) return; // it died first; its exit is reported on its own
             if (error != null) {
+                // It is still running, but no use: end it, or a restart would leave two.
+                mProcess = null;
+                mStdin = null;
+                proc.destroy();
                 setState(State.EXITED, "Codex refused to start: " + error.optString("message"));
                 return;
             }
@@ -145,13 +150,15 @@ public final class CodexClient {
         log("codex exited " + exit);
         mMain.post(() -> {
             if (proc != mProcess) return;
-            for (Callback cb : new ArrayList<>(mPending.values())) {
-                cb.onResult(null, errorObject("Codex stopped"));
-            }
+            // Everything about the old process goes before anyone hears of it: a callback or a
+            // listener may start a new one, whose requests and pipe must survive this.
+            List<Callback> waiting = new ArrayList<>(mPending.values());
             mPending.clear();
             mProcess = null;
             mStdin = null; // later requests fail at once instead of writing into a dead pipe
-            setState(State.EXITED, "Codex stopped (exit " + exit + ")");
+            mState = State.EXITED;
+            for (Callback cb : waiting) cb.onResult(null, errorObject("Codex stopped"));
+            if (mProcess == null) setState(State.EXITED, "Codex stopped (exit " + exit + ")");
         });
     }
 
@@ -176,7 +183,9 @@ public final class CodexClient {
         if (hasId) {
             Object id = msg.opt("id");
             for (Listener l : new ArrayList<>(mListeners)) l.onServerRequest(id, method, params);
-            if (mListeners.isEmpty()) respondError(id, "No client is open");
+            // With the screen closed a question for the user waits: the server sends it again
+            // when the chat is opened.
+            if (mListeners.isEmpty() && !ServerRequests.asksUser(method)) respondError(id, "No client is open");
         } else {
             for (Listener l : new ArrayList<>(mListeners)) l.onNotification(method, params);
         }

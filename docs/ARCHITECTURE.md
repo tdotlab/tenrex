@@ -67,6 +67,8 @@ Repo map (what lives where):
   `Composer` (with `Dictation`), `ChatDrawer`, `ServerRequests` (approvals and questions),
   `ModelChoice`, `ApprovalMode`, `WorkingFolder`, `SettingsSheet` and `SignInScreen`.
   Shared parts are `Sheets` (bottom sheets and dialogs), `Ui`, `Json` and the small views.
+  `frontend/test` runs it all against a fake app-server, without a phone or the Android SDK
+  (see [BUILD.md](BUILD.md)).
 - The chat: thread list and new chat in a drawer, live streaming of messages, reasoning
   summaries, commands with output, file changes and plans; steer while a turn runs, stop;
   approval cards built from the server's own `availableDecisions`; model, effort, approval
@@ -109,6 +111,17 @@ Repo map (what lives where):
   copies `prefix/share/cdxlab/skills/past-chats` to `~/.agents/skills/tenrex-past-chats`,
   which tells it where the rollouts are and how to search the `.jsonl.zst` ones with `rg -z`.
   It is refreshed on each start while it keeps its `tenrex-managed:` line.
+- Approval modes (`ApprovalMode`): Codex keeps a chat's approval and sandbox policy in the
+  chat's own file, so full access outlives a restart until something else is sent. Default
+  therefore sends Codex's defaults back to a chat that has other settings. They come from
+  `config.toml` and the folder's trust, and are learnt by starting an `ephemeral` chat with no
+  settings and reading what it got. `/review` cannot carry them, so it is preceded by
+  `thread/settings/update`.
+- The open chat is an `OpenChat` object, replaced whenever another chat is opened. Every request
+  keeps the one it was for: an answer that comes back after the user has moved on still sends the
+  message it was waiting to send, but leaves the screen alone. Approvals and questions from a chat
+  that is not open are left unanswered with a toast; the server repeats them after the
+  `thread/resume` that opens the chat.
 - Reconnecting: when `codex app-server` exits or unloads the open chat, the chat is marked
   detached and the next send reloads it with `thread/resume` first (a `thread not found`
   answer also triggers one reload and retry). Retried streams drop their half-written rows and
