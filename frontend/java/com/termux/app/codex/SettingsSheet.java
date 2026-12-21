@@ -106,7 +106,9 @@ final class SettingsSheet {
 
     private void sshRow(LinearLayout list, Runnable render) {
         if (!new File(CodexOverlay.sshdPath()).canExecute()) {
-            settingRow(list, "SSH server", "Being installed; open Settings again in a minute", "…", null);
+            boolean coming = CodexOverlay.packages().length > 0;
+            settingRow(list, "SSH server", coming ? "Being installed; open Settings again in a minute"
+                : "Not installed. In the terminal: pkg upgrade, then pkg install openssh", coming ? "…" : "off", null);
             return;
         }
         final int pid = sshdPid();

@@ -161,12 +161,24 @@ public final class CodexOverlay {
                 throw new Exception("cannot replace " + dest);
             }
         }
+        // Packages an older APK brought and this one does not: they would be installed again.
+        for (File f : packages()) {
+            boolean ours = false;
+            for (String[] e : entries) if (f.equals(new File(prefix(), e[2]))) ours = true;
+            if (!ours) f.delete();
+        }
         File stamp = stampFile();
         File sp = stamp.getParentFile();
         if (sp != null) sp.mkdirs();
         try (OutputStream out = new FileOutputStream(stamp)) {
             out.write(stampFor(ctx).getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** The .debs this APK brought, if it did: see {@link #installPackagesAsync}. */
+    static File[] packages() {
+        File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
+        return debs == null ? new File[0] : debs;
     }
 
     private static final Object PACKAGES_LOCK = new Object();
@@ -195,9 +207,9 @@ public final class CodexOverlay {
     public static String sshdPath() { return prefix() + "/bin/sshd"; }
 
     /**
-     * The Termux packages the APK carries in var/cache/cdxlab/debs (openssh and the libraries
-     * the bootstrap lacks), installed with dpkg so their maintainer scripts run (host keys) and
-     * apt knows them. Runs after each APK update, and on any start while sshd is missing; a
+     * The Termux packages the APK carries in var/cache/cdxlab/debs, for a bootstrap that lacks
+     * openssh, installed with dpkg so their maintainer scripts run (host keys) and apt knows
+     * them. Runs after each APK update, and on any start while sshd is missing; a
      * newer copy from pkg upgrade is never downgraded. Output: var/log/cdxlab-packages.log.
      */
     public static void installPackagesAsync(Context ctx) {
@@ -205,8 +217,8 @@ public final class CodexOverlay {
         new Thread(() -> {
             synchronized (PACKAGES_LOCK) {
                 fixOldPrefix(app);
-                File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
-                if (debs == null || debs.length == 0) return;
+                File[] debs = packages();
+                if (debs.length == 0) return;
                 File stamp = new File(prefix() + "/var/lib/cdxlab/packages.stamp");
                 String want = stampFor(app);
                 if (want.equals(readText(stamp)) && new File(sshdPath()).canExecute()) return;

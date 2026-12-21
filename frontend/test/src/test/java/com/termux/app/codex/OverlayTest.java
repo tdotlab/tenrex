@@ -97,6 +97,14 @@ public class OverlayTest {
         noLeftovers(mPrefix);
     }
 
+    @Test public void packagesOfAnOlderVersionGo() throws Exception {
+        File old = new File(mPrefix, "var/cache/cdxlab/debs/openssh_1_arm.deb");
+        assertTrue(old.getParentFile().mkdirs());
+        assertTrue(old.createNewFile());
+        CodexOverlay.install(mCtx, null);
+        assertFalse(old.exists());
+    }
+
     @Test public void aFailedInstallLeavesNothingBehind() throws Exception {
         File inTheWay = new File(mPrefix, "bin/codex"); // a folder cannot be replaced by a file
         assertTrue(new File(inTheWay, "x").mkdirs());

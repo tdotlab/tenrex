@@ -105,8 +105,15 @@ else
     echo "warning: no codex-code-mode-host for $CARCH; code mode falls back to direct tools"
 fi
 cp -r "$FRONT/prefix/." "$A/prefix/"
-mkdir -p "$A/prefix/var/cache/cdxlab/debs"
-cp "$PAYLOAD"/debs/*.deb "$A/prefix/var/cache/cdxlab/debs/"
+if [ -d "$PAYLOAD/lib" ]; then
+    mkdir -p "$A/prefix/lib"
+    cp -r "$PAYLOAD/lib/." "$A/prefix/lib/"
+fi
+# There may be none: a bootstrap that has openssh needs nothing more.
+if compgen -G "$PAYLOAD/debs/*.deb" >/dev/null; then
+    mkdir -p "$A/prefix/var/cache/cdxlab/debs"
+    cp "$PAYLOAD"/debs/*.deb "$A/prefix/var/cache/cdxlab/debs/"
+fi
 (cd "$A/prefix" && find . -type f | sed 's|^\./||' | sort | while read -r f; do
     case $f in bin/*|libexec/*) mode=755 ;; *) mode=644 ;; esac
     echo "$mode $(stat -c %s "$f") $f"
