@@ -47,8 +47,7 @@ See Approval modes in ARCHITECTURE.md.
 
 ## Build and CI
 
-- Actions artifact storage fills up: each APK run adds roughly 570 MB (two APKs plus bootstrap
-  inputs). Prune old artifacts before running again. Upload failures read "Artifact storage
+- Actions artifact storage fills up: each APK run adds roughly 400 MB (two APKs). Prune old artifacts before running again. Upload failures read "Artifact storage
   quota has been hit" and break every repo on the account, not just this one.
 - Docker Hub returns 429 from the cloud boxes: pull via `mirror.gcr.io/library/<image>` (or
   `mirror.gcr.io/termux/termux-docker`). Docker is installed but the daemon is not running;
@@ -60,6 +59,9 @@ See Approval modes in ARCHITECTURE.md.
   Actions API paths for workflow permissions are blocked by the proxy; runs, jobs and logs
   work, logs only after a job ends.
 - Push with `[skip ci]` when the tags a workflow needs do not exist yet.
+- Android's packager leaves out assets in folders whose name starts with `_`. Python's
+  `__pycache__` got into `overlay.txt` that way without being in the APK, and the app stopped
+  installing there (0.7.2 to 0.7.5). `build-app.sh` removes it and `ci/check-apk.py` compares.
 - `build-app.sh` deletes `app/build` first and checks the APK contains the bootstrap: the
   native build does not notice a changed bootstrap file, and one rebuild silently produced
   the previous APK.
