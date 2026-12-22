@@ -311,7 +311,7 @@ final class Setup {
             File[] in = f.listFiles();
             if (in != null) for (File c : in) delete(c);
         }
-        if (!f.delete()) throw new IOException("can't delete " + f);
+        if (!f.delete() && f.exists()) throw new IOException("can't delete " + f);
     }
 
     private static void mkdir(File d) throws IOException {

@@ -16,7 +16,9 @@ public class TestActivity extends CodexChatActivity {
         boolean shown, keys = true, lit;
         int size = 9, menus;
 
-        FakeTerminal(CodexChatActivity a) { view = new FrameLayout(a); }
+        private final CodexChatActivity a;
+
+        FakeTerminal(CodexChatActivity a) { this.a = a; view = new FrameLayout(a); }
 
         @Override public View view() { return view; }
         @Override public void shown(boolean on) { shown = on; if (on && names.isEmpty()) add(); }
@@ -27,7 +29,7 @@ public class TestActivity extends CodexChatActivity {
         @Override public String label(int i) { return names.get(i); }
         @Override public String detail(int i) { return ""; }
         @Override public void select(int i) { current = i; }
-        @Override public void add() { names.add("Terminal " + (names.size() + 1)); current = names.size() - 1; }
+        @Override public void add() { names.add("Terminal " + (names.size() + 1)); current = names.size() - 1; a.refreshTerminalHeader(); }
         @Override public void rename(int i, String name) { names.set(i, name); }
         @Override public void close(int i) { names.remove(i); current = names.size() - 1; }
         @Override public void textMenu() { menus++; }

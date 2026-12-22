@@ -54,6 +54,7 @@ sourceSets.main.java.exclude "com/termux/app/TermuxActivity.java", "com/termux/a
 tasks.withType(JavaCompile).configureEach { options.encoding = "UTF-8" }
 
 test {
+    jvmArgs "--add-opens=java.base/java.io=ALL-UNNAMED" // Robolectric's AssetFileDescriptor
     testLogging {
         events "passed", "failed", "skipped"
         exceptionFormat "full"
