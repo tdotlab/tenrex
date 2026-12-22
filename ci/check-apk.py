@@ -29,6 +29,9 @@ ASSETS = "assets/cdxlab/prefix/"
 STAGE = "etc/termux/termux-bootstrap/second-stage/termux-bootstrap-second-stage.sh"
 # Termux's own test programs, linked to a sanitizer only its build machines have.
 SKIP = re.compile(r"libexec/installed-tests/.*fsanitize")
+# Termux's util-linux uses libmount without depending on it: these two start after
+# `pkg install libmount`, in Termux as well. Nothing here runs them.
+NO_LIBMOUNT = re.compile(r"bin/lsns|lib/python3[.0-9]*/site-packages/libmount/pylibmount\.so")
 
 
 def stanzas(text):
@@ -91,6 +94,8 @@ class Prefix:
                 elif d.strip("/").startswith(self.root.strip("/")):
                     dirs.append(posixpath.normpath(d.strip("/")[len(self.root):]))
             for lib in elf.needed:
+                if lib == "libmount.so" and NO_LIBMOUNT.fullmatch(name):
+                    continue
                 if lib not in ANDROID and not any(posixpath.join(d, lib) in self.names for d in dirs):
                     yield "%s needs %s, which is not in %s" % (name, lib, ", ".join(dirs) or "its runpath (it has none)")
         have = set(self.packages)

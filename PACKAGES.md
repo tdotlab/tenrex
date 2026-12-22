@@ -32,7 +32,8 @@ Keep our Codex fork current with upstream (maintainer, 2026-11-29). Steps: `ARMV
 Collect them here; build only when the maintainer asks for a version (2026-11-29: not one per bug).
 The rename to Tenrex is in the source (2026-12-04) and ships with the next build. The five
 listed after 0.6.1 (reload after an app-server restart, retried replies, OpenSSH on 8023,
-slash commands, searching past chats) went into 0.7 (docs/ARCHITECTURE.md); nothing else waits.
+slash commands, searching past chats) went into 0.7 (docs/ARCHITECTURE.md). 0.7.6 is fixes from
+an audit (2026-12-21, docs/STATUS.md); nothing else waits.
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 
@@ -44,7 +45,7 @@ aarch64 index:
   openssl) are already in our bootstrap at the same versions. Termux's recipe builds and
   installs `codex-code-mode-host` too.
 - OpenSSH needs 7 more packages, 2.3 MB (carried from 0.7).
-- Our four unreleased 32-bit patches are not in Termux's build.
+- Our 32-bit patches are not in Termux's build.
 - Termux publishes no `codex` for `arm`. Our own 32-bit build is rewritten the same way.
 - Done in 0.3 for Codex and both code-mode hosts (`payload/`), and for anything later
   installed with `pkg` through the apt hook (docs/ARCHITECTURE.md). Not yet run on a phone.
@@ -54,10 +55,10 @@ the host only after its disk file is compacted (not done).
 
 ## In the current APKs
 
-Added by us: openssl, ca-certificates, git, ripgrep, proot-distro. In 0.3, outside the
-bootstrap: `codex`, `codex-code-mode-host` and the apt retarget hook. In 0.7: `openssh`,
-`openssh-sftp-server` and their missing dependencies (krb5, ldns, libedit, libresolv-wrapper,
-termux-auth), installed with `dpkg` on first start; `sshd` on port 8023.
+Added by us: openssl, ca-certificates, git, ripgrep, proot-distro, and from 0.7.6 openssh and
+python (which the apt retarget hook runs on). Outside the bootstrap: `codex`,
+`codex-code-mode-host` (64-bit) and the hook. 0.7 to 0.7.5 installed `openssh` with `dpkg` on
+first start instead. `sshd` listens on port 8023.
 
 Termux's own base set: apt, bash, libbz2, command-not-found, proot, coreutils, dash, diffutils, findutils, gawk, grep, gzip, less, procps, psmisc, sed, tar, termux-core, termux-exec, termux-keyring, termux-tools, util-linux, ed, debianutils, dos2unix, inetutils, lsof, nano, net-tools, patch, unzip.
 
@@ -65,35 +66,24 @@ Termux's own base set: apt, bash, libbz2, command-not-found, proot, coreutils, d
 
 Hermes (maintainer, 2026-11-28): it installs in proot-distro Debian, so it stays out of the APK.
 
-## Trim candidates
+## Everything installed (104 packages, same on both)
 
-`build-bootstraps.sh` unpacks every non-static `.deb` the compile produced, build
-dependencies included, so the APKs carry things nobody asked for: git's GUI and SVN side
-packages, Tk and X11 libraries, Doxygen, DocBook, SWIG, Subversion, Tor and Java
-certificates. Nothing has been removed or tested without them.
-
-## Everything installed (175 packages, same on both)
+`ci-bootstrap-29c7b34`: what was asked for and its dependencies. Bootstraps before 2026-12-21
+carried 175, build dependencies included: git's GUI and SVN side packages, Tk and X11 libraries,
+Doxygen, DocBook, SWIG, Subversion, Tor, Java certificates, perl, make, gnupg. Any of them is a
+`pkg install` away.
 
 ```
-apr, apr-util, apt, apt-ftparchive, apt-transport-tor, attr, bash, bash-completion,
-blk-utils, brotli, bzip2, ca-certificates, ca-certificates-java, command-not-found,
-coreutils, curl, dash, db, debianutils, dialog, diffutils, docbook-xml, docbook-xsl,
-dos2unix, doxygen, dpkg, dpkg-perl, dpkg-scanpackages, ed, fdisk, file, findutils,
-fontconfig, fontconfig-utils, freetype, gawk, gdbm, git, git-gitk, git-gui, git-svn, gnupg,
-gnutls, gpgv, grep, gzip, iconv, inetutils, less, libacl, libandroid-glob,
-libandroid-posix-semaphore, libandroid-selinux, libandroid-shmem, libandroid-support,
-libandroid-utimes, libassuan, libblkid, libbz2, libc++, libcap-ng, libcrypt, libcurl, libdb,
-libevent, libexpat, libfdisk, libffi, libgcrypt, libgmp, libgnutls, libgpg-error, libiconv,
-libidn2, libksba, liblz4, liblzma, libmagic, libmd, libmount, libmpfr, libnettle,
-libnghttp2, libnghttp3, libngtcp2, libnpth, libpng, libsmartcols, libsqlite, libsqlite-tcl,
-libssh2, libtalloc, libtasn1, libtirpc, libunbound, libunistring, libusb, libuuid, libx11,
-libxau, libxcb, libxdmcp, libxext, libxft, libxml2, libxml2-python, libxml2-utils,
-libxrender, libxslt, libxss, lsof, lz4, make, mount-utils, nano, ncurses, ncurses-ui-libs,
-ncurses-utils, net-tools, nettle, openssl, openssl-tool, p11-kit, patch, pcre2, pcre2grep,
-perl, pinentry, procps, proot, proot-distro, psmisc, python, python-ensurepip-wheels,
-python-pip, python-tkinter, python-xcbgen, pyunbound, pzstd, readline, resolv-conf, ripgrep,
-scdaemon, sed, serf, sqlite, subversion, subversion-perl, swig, tar, tcl, termux-am,
-termux-am-socket, termux-core, termux-exec, termux-keyring, termux-licenses, termux-tools,
-tk, tor, ttf-dejavu, unbound, unzip, utf8proc, util-linux, uuid-utils, xcb-proto,
-xorg-util-macros, xorgproto, xsltproc, xtrans, xxhash, xz-utils, zlib, zstd
+apt, attr, bash, bzip2, ca-certificates, command-not-found, coreutils, curl, dash, debianutils,
+dialog, diffutils, dos2unix, dpkg, ed, findutils, gawk, gdbm, git, gpgv, grep, gzip, inetutils,
+krb5, ldns, less, libacl, libandroid-glob, libandroid-posix-semaphore, libandroid-selinux,
+libandroid-shmem, libandroid-support, libassuan, libbz2, libc++, libcap-ng, libcrypt, libcurl,
+libdb, libedit, libevent, libexpat, libffi, libgcrypt, libgmp, libgnutls, libgpg-error,
+libiconv, libidn2, liblz4, liblzma, libmagic, libmd, libmpfr, libnettle, libnghttp2,
+libnghttp3, libngtcp2, libnpth, libresolv-wrapper, libsmartcols, libsqlite, libssh2, libtalloc,
+libtasn1, libtirpc, libunbound, libunistring, lsof, nano, ncurses, ncurses-ui-libs, net-tools,
+openssh, openssh-sftp-server, openssl, p11-kit, patch, pcre2, procps, proot, proot-distro,
+psmisc, python, python-pip, readline, resolv-conf, ripgrep, sed, tar, termux-am,
+termux-am-socket, termux-auth, termux-core, termux-exec, termux-keyring, termux-licenses,
+termux-tools, unzip, util-linux, xxhash, xz-utils, zlib, zstd
 ```
