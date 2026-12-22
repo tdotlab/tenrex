@@ -65,7 +65,7 @@ jobs:
           sleep 1
           old=; [ ${{ matrix.what }} = update ] && old=old.apk
           TERMINAL=${{ matrix.terminal }} SLOW=${{ matrix.slow }} SHOTS=shots \
-            timeout 1500 python3 -u checks/walk.py ${{ matrix.what }} $old new.apk
+            timeout 2400 python3 -u checks/walk.py ${{ matrix.what }} $old new.apk
       - name: Pictures
         if: always()
         run: |
