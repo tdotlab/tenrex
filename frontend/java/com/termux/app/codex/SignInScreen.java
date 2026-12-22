@@ -43,11 +43,13 @@ final class SignInScreen {
 
     void show(boolean show) {
         mView.setVisibility(show ? View.VISIBLE : View.GONE);
+        mSignInStatus.setOnClickListener(null);
         if (show) mSignInStatus.setText("");
         mActivity.updateEmpty();
     }
 
     private void loginChatGpt() {
+        mSignInStatus.setOnClickListener(null); // an earlier code is no longer what it copies
         mSignInStatus.setText("Opening the browser");
         mClient.request("account/login/start", obj("type", "chatgpt"), (r, e) -> {
             if (r == null) { mSignInStatus.setText("Could not start sign-in: " + message(e)); return; }

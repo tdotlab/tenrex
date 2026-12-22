@@ -20,8 +20,8 @@ same files and the same installed packages.
  | CodexClient: child process `codex app-server`, JSON-RPC on stdio |
  +------------------------------------------------------------------+
  | $PREFIX = Termux bootstrap (renamed) + CodexOverlay payload:     |
- |   bin/codex, bin/codex-code-mode-host, apt hook, retarget.py,    |
- |   skills/past-chats, sshd config, extra .debs (openssh, ...)     |
+ |   bin/codex, bin/codex-code-mode-host, its OpenSSL in lib/ssl3,  |
+ |   apt hook, retarget.py, skills/past-chats, sshd config          |
  +------------------------------------------------------------------+
 ```
 
@@ -33,11 +33,14 @@ Repo map (what lives where):
 | `frontend/patch-termux.py`, `frontend/patch-manifest.py` | Patch upstream `TermuxActivity` and `AndroidManifest.xml` (activity base class, FileProvider entry). |
 | `frontend/prefix/` | Files copied into the prefix by `CodexOverlay` after each APK update (apt hook, `retarget.py`, `fix-prefix.sh`, skills, sshd config). |
 | `frontend/res/` | Launcher icon and the FileProvider path file. |
+| `frontend/test/` | Tests of the chat against a fake app-server, run on a computer; see [BUILD.md](BUILD.md). |
 | `frontend/tools/probe-app-server.py` | Probe script used to learn the real `codex app-server` protocol. |
 | `build-app.sh`, `run-app.sh` | Assemble the APK (inside a builder container locally, inside the same image in CI). |
 | `bootstrap.sh`, `run.sh`, `build-both.sh` | Compile the Termux bootstrap from source (hours). In CI this lives in the public recipe repo; see BUILD.md. |
 | `rename-bootstrap.py`, `fix-bootstrap.py`, `fetch-debs.py` | Bootstrap package rename, bootstrap repair, extra-deb fetcher. |
 | `ci/apk.env`, `.github/workflows/apk.yml` | CI inputs and the APK workflow. |
+| `ci/codex-aarch64.sh`, `ci/bundle-openssl.py`, `ci/elf.py` | Fetch the 64-bit Codex; give it its own OpenSSL. |
+| `ci/check-apk.py`, `ci/start-prefix.sh`, `tests/` | What an APK must pass before upload; tests of the build scripts. |
 | `patches/`, `code-mode/` | Unreleased 32-bit Codex work; see [CODEX-ARMV7.md](CODEX-ARMV7.md). |
 | `AUDIT.md`, `PACKAGES.md` | Front-end audit notes and the running list of what goes in the app. |
 
@@ -67,6 +70,8 @@ Repo map (what lives where):
   `Composer` (with `Dictation`), `ChatDrawer`, `ServerRequests` (approvals and questions),
   `ModelChoice`, `ApprovalMode`, `WorkingFolder`, `SettingsSheet` and `SignInScreen`.
   Shared parts are `Sheets` (bottom sheets and dialogs), `Ui`, `Json` and the small views.
+  `frontend/test` runs it all against a fake app-server, without a phone or the Android SDK
+  (see [BUILD.md](BUILD.md)).
 - The chat: thread list and new chat in a drawer, live streaming of messages, reasoning
   summaries, commands with output, file changes and plans; steer while a turn runs, stop;
   approval cards built from the server's own `availableDecisions`; model, effort, approval
@@ -109,14 +114,26 @@ Repo map (what lives where):
   copies `prefix/share/cdxlab/skills/past-chats` to `~/.agents/skills/tenrex-past-chats`,
   which tells it where the rollouts are and how to search the `.jsonl.zst` ones with `rg -z`.
   It is refreshed on each start while it keeps its `tenrex-managed:` line.
+- Approval modes (`ApprovalMode`): Codex keeps a chat's approval and sandbox policy in the
+  chat's own file, so full access outlives a restart until something else is sent. Default
+  therefore sends Codex's defaults back to a chat that has other settings. They come from
+  `config.toml` and the folder's trust, and are learnt by starting an `ephemeral` chat with no
+  settings and reading what it got. `/review` cannot carry them, so it is preceded by
+  `thread/settings/update`.
+- The open chat is an `OpenChat` object, replaced whenever another chat is opened. Every request
+  keeps the one it was for: an answer that comes back after the user has moved on still sends the
+  message it was waiting to send, but leaves the screen alone. Approvals and questions from a chat
+  that is not open are left unanswered with a toast; the server repeats them after the
+  `thread/resume` that opens the chat.
 - Reconnecting: when `codex app-server` exits or unloads the open chat, the chat is marked
   detached and the next send reloads it with `thread/resume` first (a `thread not found`
   answer also triggers one reload and retry). Retried streams drop their half-written rows and
   show the retry in the status bar instead of a red line per attempt. Leaving a chat that is
   not working sends `thread/unsubscribe` so the server can unload it.
-- SSH: the APK carries Termux's `openssh` and the libraries the bootstrap lacks
-  (`fetch-debs.py`, verified against the index's SHA-256 and retargeted); the app installs
-  them with `dpkg` after each update (log `var/log/cdxlab-packages.log`). `sshd` listens on
+- SSH: `openssh` is in the bootstrap from 0.7.6. For a bootstrap without it the APK carries
+  Termux's package and the libraries it lacks (`fetch-debs.py`, verified against the index's
+  SHA-256 and retargeted), and the app installs them with `dpkg` after each update (log
+  `var/log/cdxlab-packages.log`). `sshd` listens on
   8023 (`etc/ssh/sshd_config.d/cdxlab.conf`), so main Termux keeps 8022. Settings, SSH starts
   and stops it and shows the `ssh -p 8023 user@address` line.
 - The Terminal tab is Termux's terminal engine (`terminal-emulator`, `TerminalView`)

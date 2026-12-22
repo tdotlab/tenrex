@@ -91,12 +91,14 @@ final class SettingsSheet {
 
     static final int SSH_PORT = 8023; // also in etc/ssh/sshd_config.d/cdxlab.conf
 
-    /** The running sshd's pid from its pid file, or 0. */
-    private static int sshdPid() {
+    /** The running sshd's pid from its pid file, or 0. Android kills sshd without a word, and its
+     *  pid can go to another of our processes: Codex, say, which the switch would then stop. */
+    static int sshdPid() {
         String t = CodexOverlay.readText(new File(CodexOverlay.prefix() + "/var/run/sshd.pid"));
         try {
             int pid = Integer.parseInt(t.trim());
-            return new File("/proc/" + pid).exists() ? pid : 0;
+            String name = CodexOverlay.readText(new File("/proc/" + pid + "/comm"));
+            return "sshd".equals(name) ? pid : 0;
         } catch (Exception e) {
             return 0;
         }
@@ -104,7 +106,9 @@ final class SettingsSheet {
 
     private void sshRow(LinearLayout list, Runnable render) {
         if (!new File(CodexOverlay.sshdPath()).canExecute()) {
-            settingRow(list, "SSH server", "Being installed; open Settings again in a minute", "…", null);
+            boolean coming = CodexOverlay.packages().length > 0;
+            settingRow(list, "SSH server", coming ? "Being installed; open Settings again in a minute"
+                : "Not installed. In the terminal: pkg upgrade, then pkg install openssh", coming ? "…" : "off", null);
             return;
         }
         final int pid = sshdPid();

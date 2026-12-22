@@ -1,0 +1,42 @@
+# Keeps the 64-bit Codex the APKs are built from. Termux's repository has dropped it, and the
+# only other copy is a workflow artifact that expires in March 2027, so this publishes it as a
+# release (CODEX_AARCH64_TAG in ci/apk.env) once, unchanged. Does nothing when it is there.
+name: Codex aarch64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ci/apk.env
+      - ci/codex-aarch64.sh
+      - .github/workflows/codex-aarch64.yml
+
+jobs:
+  keep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release
+        run: |
+          . ci/apk.env
+          if gh release view "$CODEX_AARCH64_TAG" >/dev/null 2>&1; then
+            echo "$CODEX_AARCH64_TAG is there"; exit 0
+          fi
+          RUN=1 bash ci/codex-aarch64.sh out
+          # Apache-2.0: its licence and notice go with it.
+          for f in LICENSE NOTICE; do
+            curl -fsSLo "out/$f" "https://raw.githubusercontent.com/openai/codex/$CODEX_AARCH64_SOURCE/$f"
+          done
+          (cd out && sha256sum codex codex-code-mode-host | tee SHA256SUMS)
+          printf '%s\n\n```\n%s\n```\n' \
+            "OpenAI's Codex CLI as Termux built it for 64-bit phones (\`$CODEX_AARCH64_DEB\`), with \`com.termux\` renamed to \`$CODEX_AARCH64_RUN_PKG\`. An input of the APK workflow, not something to install." \
+            "$(cat out/SHA256SUMS)" > notes.md
+          gh release create "$CODEX_AARCH64_TAG" --prerelease --target "$GITHUB_SHA" \
+            --title "64-bit Codex for the APK build" --notes-file notes.md out/*

@@ -28,7 +28,11 @@ else
     if [ -f "$HERE/payload/codex-code-mode-host-$CARCH" ]; then
         docker cp "$HERE/payload/codex-code-mode-host-$CARCH" "$NAME:/home/builder/cdxlab-payload/"
     fi
-    # Extra Termux packages (fetch-debs.py), installed with dpkg on first launch.
+    # Libraries for the prefix's lib folder (ci/bundle-openssl.py: the 64-bit Codex's OpenSSL).
+    if [ -d "$HERE/payload/lib-$CARCH" ]; then
+        docker cp "$HERE/payload/lib-$CARCH" "$NAME:/home/builder/cdxlab-payload/lib"
+    fi
+    # Termux packages the bootstrap lacks (fetch-debs.py), installed with dpkg on first launch.
     [ -d "$HERE/payload/debs-$ARCH" ] || { echo "payload/debs-$ARCH missing: run fetch-debs.py $ARCH" >&2; exit 1; }
     docker cp "$HERE/payload/debs-$ARCH" "$NAME:/home/builder/cdxlab-payload/debs"
     docker exec -u 0 "$NAME" chown -R builder:builder /home/builder/cdxlab-frontend \

@@ -161,7 +161,7 @@ final class WorkingFolder {
         rememberFolder(mCwd);
         mCwd = f.getAbsolutePath();
         rememberFolder(mCwd);
-        mCwdDirty = mActivity.mThreadId != null;
+        mCwdDirty = mActivity.mThreadId != null || mActivity.mChat.starting != null;
         mPrefs.edit().putString("cwd", mCwd).apply();
         mActivity.refreshChips();
     }

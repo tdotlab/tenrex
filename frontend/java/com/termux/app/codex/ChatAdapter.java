@@ -104,6 +104,12 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     @Override public int getItemViewType(int position) { return mItems.get(position).kind; }
 
     void forget(ChatItem item) { mRendered.remove(item.key); }
+
+    /** A tap can land just as its row goes; then there is nothing left to redraw. */
+    private void rowChanged(RecyclerView.ViewHolder h) {
+        int at = h.getAdapterPosition();
+        if (at != RecyclerView.NO_POSITION) notifyItemChanged(at);
+    }
     void clearCache() { mRendered.clear(); }
 
     private Spanned markdown(ChatItem item) {
@@ -567,7 +573,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             } else {
                 tail.setVisibility(View.GONE);
             }
-            itemView.setOnClickListener(v -> { item.expanded = !item.expanded; notifyItemChanged(getAdapterPosition()); });
+            itemView.setOnClickListener(v -> { item.expanded = !item.expanded; rowChanged(this); });
         }
     }
 
@@ -601,7 +607,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 ChatItem it = ref[0];
                 if (it == null) return;
                 it.expanded = !it.expanded;
-                notifyItemChanged(getAdapterPosition());
+                rowChanged(this);
             });
         }
         @Override public void bind(ChatItem item) {
@@ -657,7 +663,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 ChatItem it = ref[0];
                 if (it == null) return;
                 it.expanded = !it.expanded;
-                notifyItemChanged(getAdapterPosition());
+                rowChanged(this);
             });
         }
         @Override public void bind(ChatItem item) {

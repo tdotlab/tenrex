@@ -105,8 +105,17 @@ public final class CodexOverlay {
         return new File(codexPath()).canExecute() && stampFor(ctx).equals(readText(stampFile()));
     }
 
-    /** Blocking; call off the main thread. Throws with a readable message on failure. */
+    private static final Object INSTALL_LOCK = new Object();
+
+    /** Blocking; call off the main thread. Throws with a readable message on failure. One at a
+     *  time: the app closed and opened again mid-install would write the same files twice over. */
     public static void install(Context ctx, Progress progress) throws Exception {
+        synchronized (INSTALL_LOCK) {
+            if (!isCurrent(ctx)) copyFiles(ctx, progress);
+        }
+    }
+
+    private static void copyFiles(Context ctx, Progress progress) throws Exception {
         AssetManager am = ctx.getAssets();
         List<String[]> entries = new ArrayList<>();
         long total = 0;
@@ -127,7 +136,8 @@ public final class CodexOverlay {
             if (parent != null && !parent.isDirectory() && !parent.mkdirs())
                 throw new Exception("cannot create " + parent);
             File tmp = new File(dest.getPath() + ".cdxlab-new");
-            try (InputStream in = am.open(ASSET_ROOT + "/" + rel); OutputStream out = new FileOutputStream(tmp)) {
+            boolean ok = false;
+            try (InputStream in = am.open(ASSET_ROOT + "/" + rel); FileOutputStream out = new FileOutputStream(tmp)) {
                 int n;
                 long lastReport = 0;
                 while ((n = in.read(buf)) > 0) {
@@ -138,9 +148,24 @@ public final class CodexOverlay {
                         progress.onProgress(rel, done, total);
                     }
                 }
+                Os.chmod(tmp.getPath(), mode);
+                // On disk before the stamp says so: a phone that dies now must not come back
+                // with an empty codex and a stamp that calls it installed.
+                out.getFD().sync();
+                ok = true;
+            } finally {
+                if (!ok) tmp.delete(); // a full disk gets its space back
             }
-            Os.chmod(tmp.getPath(), mode);
-            if (!tmp.renameTo(dest)) throw new Exception("cannot replace " + dest);
+            if (!tmp.renameTo(dest)) {
+                tmp.delete();
+                throw new Exception("cannot replace " + dest);
+            }
+        }
+        // Packages an older APK brought and this one does not: they would be installed again.
+        for (File f : packages()) {
+            boolean ours = false;
+            for (String[] e : entries) if (f.equals(new File(prefix(), e[2]))) ours = true;
+            if (!ours) f.delete();
         }
         File stamp = stampFile();
         File sp = stamp.getParentFile();
@@ -148,6 +173,12 @@ public final class CodexOverlay {
         try (OutputStream out = new FileOutputStream(stamp)) {
             out.write(stampFor(ctx).getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** The .debs this APK brought, if it did: see {@link #installPackagesAsync}. */
+    static File[] packages() {
+        File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
+        return debs == null ? new File[0] : debs;
     }
 
     private static final Object PACKAGES_LOCK = new Object();
@@ -176,9 +207,9 @@ public final class CodexOverlay {
     public static String sshdPath() { return prefix() + "/bin/sshd"; }
 
     /**
-     * The Termux packages the APK carries in var/cache/cdxlab/debs (openssh and the libraries
-     * the bootstrap lacks), installed with dpkg so their maintainer scripts run (host keys) and
-     * apt knows them. Runs after each APK update, and on any start while sshd is missing; a
+     * The Termux packages the APK carries in var/cache/cdxlab/debs, for a bootstrap that lacks
+     * openssh, installed with dpkg so their maintainer scripts run (host keys) and apt knows
+     * them. Runs after each APK update, and on any start while sshd is missing; a
      * newer copy from pkg upgrade is never downgraded. Output: var/log/cdxlab-packages.log.
      */
     public static void installPackagesAsync(Context ctx) {
@@ -186,8 +217,8 @@ public final class CodexOverlay {
         new Thread(() -> {
             synchronized (PACKAGES_LOCK) {
                 fixOldPrefix(app);
-                File[] debs = new File(prefix() + "/var/cache/cdxlab/debs").listFiles((d, n) -> n.endsWith(".deb"));
-                if (debs == null || debs.length == 0) return;
+                File[] debs = packages();
+                if (debs.length == 0) return;
                 File stamp = new File(prefix() + "/var/lib/cdxlab/packages.stamp");
                 String want = stampFor(app);
                 if (want.equals(readText(stamp)) && new File(sshdPath()).canExecute()) return;
@@ -237,9 +268,12 @@ public final class CodexOverlay {
 
     static String readText(File f) {
         try (InputStream in = new java.io.FileInputStream(f)) {
-            byte[] b = new byte[(int) Math.min(f.length(), 1 << 20)];
-            int n = in.read(b);
-            return n <= 0 ? "" : new String(b, 0, n, StandardCharsets.UTF_8).trim();
+            // Not by the file's length: the ones in /proc say 0.
+            java.io.ByteArrayOutputStream b = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while (b.size() < 1 << 20 && (n = in.read(buf)) > 0) b.write(buf, 0, n);
+            return b.toString("UTF-8").trim();
         } catch (Exception e) {
             return "";
         }

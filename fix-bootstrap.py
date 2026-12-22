@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Fix two faults of the ci-bootstrap-f1cec3c bootstraps, in place.
+"""Fix two faults of the ci-bootstrap-f1cec3c bootstraps, in place. Later ones have neither,
+and are left as they are.
 
-    fix-bootstrap.py BOOTSTRAP.zip PKG_PREFIX ARCH DROP...
+    fix-bootstrap.py BOOTSTRAP.zip PKG_PREFIX ARCH [DROP...]
 
 PKG_PREFIX is the app's prefix as dpkg recorded it (/data/data/com.tenrex/files/usr).
 
@@ -28,9 +29,8 @@ def main(path, prefix, arch, names):
     for s in stanzas:
         name = re.search(r"^Package: (\S+)$", s, re.M).group(1)
         (gone.add(name) if name in names else keep.append(s))
-    missing = set(names) - gone
-    if missing:
-        sys.exit("not installed: " + ", ".join(sorted(missing)))
+    for name in sorted(set(names) - gone):
+        print("not installed, nothing to drop: " + name)
     for s in keep:
         deps = re.findall(r"^(?:Pre-)?Depends: (.+)$", s, re.M)
         used = {d.strip().split()[0] for line in deps for d in re.split(r"[,|]", line)}
@@ -48,12 +48,15 @@ def main(path, prefix, arch, names):
     kept_links = [l for l in links if l.split("\u2190")[1].removeprefix("./") not in drop]
 
     stage_name = "etc/termux/termux-bootstrap/second-stage/termux-bootstrap-second-stage.sh"
-    stage = src.read(stage_name).decode()
+    stage = shipped = src.read(stage_name).decode()
     for var, value in (("TERMUX_PACKAGE_MANAGER", "apt"), ("TERMUX_PACKAGE_ARCH", arch)):
-        old = 'export %s=""\n' % var
-        if stage.count(old) != 1:
-            sys.exit("%s: expected one empty %s" % (stage_name, var))
-        stage = stage.replace(old, 'export %s="%s"\n' % (var, value))
+        old, new = 'export %s=""\n' % var, 'export %s="%s"\n' % (var, value)
+        if stage.count(old) + stage.count(new) != 1:
+            sys.exit("%s: expected one %s, empty or %s" % (stage_name, var, value))
+        stage = stage.replace(old, new)
+    if not gone and stage == shipped:
+        print("nothing to fix")
+        return
 
     tmp = path + ".tmp"
     removed = 0
@@ -76,6 +79,6 @@ def main(path, prefix, arch, names):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 5:
+    if len(sys.argv) < 4:
         sys.exit(__doc__)
     main(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])

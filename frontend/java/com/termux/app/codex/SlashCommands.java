@@ -142,8 +142,8 @@ final class SlashCommands {
     private boolean compact() {
         if (!idleChat("compact")) return false;
         mActivity.expectTurn();
-        mActivity.withThread(() -> mActivity.client().request("thread/compact/start",
-            obj("threadId", mActivity.mThreadId), (r, e) -> mActivity.turnRequested(r, e)));
+        mActivity.withThread(chat -> mActivity.client().request("thread/compact/start",
+            obj("threadId", chat.id), (r, e) -> mActivity.turnRequested(chat, r, e)));
         return true;
     }
 
@@ -151,7 +151,7 @@ final class SlashCommands {
         if (!mActivity.ready()) return false;
         if (mActivity.busy()) { mActivity.toast("Wait for Codex to finish, or stop it"); return false; }
         mActivity.expectTurn();
-        mActivity.ensureThread(() -> {
+        mActivity.ensureThread(chat -> mActivity.applyMode(chat, () -> {
             JSONObject target = new JSONObject();
             if (focus.isEmpty()) {
                 put(target, "type", "uncommittedChanges");
@@ -159,10 +159,10 @@ final class SlashCommands {
                 put(target, "type", "custom");
                 put(target, "instructions", focus);
             }
-            JSONObject p = obj("threadId", mActivity.mThreadId);
+            JSONObject p = obj("threadId", chat.id);
             put(p, "target", target);
-            mActivity.client().request("review/start", p, (r, e) -> mActivity.turnRequested(r, e));
-        });
+            mActivity.client().request("review/start", p, (r, e) -> mActivity.turnRequested(chat, r, e));
+        }));
         return true;
     }
 
@@ -177,10 +177,11 @@ final class SlashCommands {
 
     private boolean fork() {
         if (!idleChat("fork")) return false;
-        mActivity.withThread(() -> mActivity.client().request("thread/fork", obj("threadId", mActivity.mThreadId), (r, e) -> {
+        mActivity.withThread(chat -> mActivity.client().request("thread/fork", obj("threadId", chat.id), (r, e) -> {
             JSONObject t = r == null ? null : r.optJSONObject("thread");
             String id = str(t, "id");
             if (id == null) { mActivity.toast("Could not fork: " + message(e)); return; }
+            if (chat != mActivity.mChat) { mActivity.toast("Forked: the copy is in the chat list"); return; }
             mActivity.resume(id);
             mActivity.toast("Forked: this is the copy");
         }));
@@ -191,13 +192,12 @@ final class SlashCommands {
         if (name.isEmpty()) { mActivity.toast("Type a name after /rename"); return false; }
         if (!mActivity.ready()) return false;
         if (mActivity.mThreadId == null) { mActivity.toast("Nothing to rename yet"); return false; }
-        final String id = mActivity.mThreadId;
-        mActivity.withThread(() -> {
-            JSONObject p = obj("threadId", id);
+        mActivity.withThread(chat -> {
+            JSONObject p = obj("threadId", chat.id);
             put(p, "name", name);
             mActivity.client().request("thread/name/set", p, (r, e) -> {
                 if (r == null) { mActivity.toast("Could not rename: " + message(e)); return; }
-                if (id.equals(mActivity.mThreadId)) mActivity.setThreadName(name);
+                if (chat == mActivity.mChat) mActivity.setThreadName(name);
             });
         });
         return true;
@@ -208,11 +208,11 @@ final class SlashCommands {
         if (command.isEmpty() || !mActivity.ready()) return false;
         boolean idle = !mActivity.busy();
         if (idle) mActivity.expectTurn();
-        mActivity.ensureThread(() -> {
-            JSONObject p = obj("threadId", mActivity.mThreadId);
+        mActivity.ensureThread(chat -> {
+            JSONObject p = obj("threadId", chat.id);
             put(p, "command", command);
             mActivity.client().request("thread/shellCommand", p, (r, e) -> {
-                if (idle) mActivity.turnRequested(r, e);
+                if (idle) mActivity.turnRequested(chat, r, e);
                 else if (r == null) mActivity.toast("Could not run it: " + message(e));
             });
         });

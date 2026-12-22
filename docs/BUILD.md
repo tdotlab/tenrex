@@ -19,17 +19,45 @@ The maintainer's desktop builder has been out of service since 2026-12-04 (hardw
 public `tdotlab/codex-logged-in-armv7` repo (free minutes) builds the heavy parts and publishes
 them as untested prereleases: `ci-bootstrap-<commit>` (both bootstrap zips, compiled from source
 in three chained stages of under 5 h each) and `ci-codex-<version>-<revision>-<commit>` (the armv7
-Codex). Its `bootstrap/bootstrap.sh` is a copy of this repo's, with `PKG` defaulting to
+Codex). Its `bootstrap/bootstrap.sh` is the same file as this repo's, with `PKG` defaulting to
 `com.tenrex`; keep the two in step. Here, `.github/workflows/apk.yml` only assembles the APKs:
 it downloads the release assets named in `ci/apk.env`, takes the arm64 Codex 0.174.0 (pinned by
-SHA-256), retargets both binaries, and runs `run-app.sh` in the builder image. Termux's repo has
-since dropped 0.174.0 for 0.179.0, which links `libssl.so.4` (OpenSSL 4) and will not start on
-`ci-bootstrap-f1cec3c` (OpenSSL 3). Until a newer bootstrap exists, `CODEX_AARCH64_RUN` points
-at the 0.7.2 APK run: the workflow pulls `codex` and `codex-code-mode-host` out of its
-`tenrex-arm64` artifact (kept until about March 2027), checks both hashes, and turns
-`com.cdxlab` back into `com.termux` before retargeting. Unset it to fall back to the Termux deb. A push to `ci/apk.env` or the app sources builds both APKs as artifacts; a manual
-run also publishes them as prerelease `tenrex-<version>`. CI has no armv7 code-mode host, so those
-APKs fall back to direct tools.
+SHA-256), retargets both binaries, and runs `run-app.sh` in the builder image. A push to
+`ci/apk.env` or the app sources builds both APKs as artifacts (kept 30 days); a manual run also
+publishes them as prerelease `tenrex-<version>`. CI has no armv7 code-mode host, so those APKs
+fall back to direct tools.
+
+Termux's repo has dropped the arm64 0.174.0 for 0.179.0, which links OpenSSL 4 (`libssl.so.4`);
+our bootstraps have OpenSSL 3. `ci/codex-aarch64.sh` therefore takes `codex` and
+`codex-code-mode-host` from this repo's release `CODEX_AARCH64_TAG`, or, while that does not
+exist, out of the `tenrex-arm64` artifact of run `CODEX_AARCH64_RUN` (kept until March 2027),
+and checks both hashes. `.github/workflows/codex-aarch64.yml` makes the release from the
+artifact on the first push to `main` that touches it. The binaries carry `com.cdxlab`, which the
+workflow turns back into `com.termux` before retargeting.
+
+That arm64 Codex loads `libssl.so.3` from the prefix, which `pkg upgrade` replaces with
+OpenSSL 4. `ci/bundle-openssl.py` copies the bootstrap's two OpenSSL libraries to
+`$PREFIX/lib/ssl3` and points the binaries there (their run path, edited in place). The armv7
+Codex has OpenSSL linked in from revision 4.
+
+Two checks run on each APK before it is uploaded. `ci/check-apk.py APK BOOTSTRAP.zip` reads the
+files: every dependency present, second stage filled in, every library Codex needs found.
+`ci/start-prefix.sh APK BOOTSTRAP.zip ARCH` installs them in Termux's docker image under QEMU as
+a first launch does, then starts Codex (and a chat over the app-server), apt and sshd, and
+Codex once more with the prefix's OpenSSL removed.
+
+### Tests
+
+```
+gradle -p frontend/test test          # the chat against a fake app-server; JDK 17 to 21, no Android SDK
+python3 -m unittest discover tests    # the build scripts
+```
+
+`.github/workflows/checks.yml` runs both on pull requests. `frontend/test` compiles the real
+`frontend/java` with small stand-ins for the androidx and Termux classes it touches, and runs it
+in Robolectric.
+
+### The bootstrap
 
 `BOOTSTRAP_PKG` in `ci/apk.env` names the package the bootstrap was built for. When it differs
 from `PKG` in `build-app.sh`, the workflow runs `rename-bootstrap.py OLD.zip NEW.zip OLD NEW`
@@ -37,18 +65,18 @@ first (about 15 s). It swaps the name byte for byte (same length only), repacks 
 pages, fixes the MD5s in `var/lib/dpkg/info/*.md5sums`, and rewrites termux-am's `am.apk`
 with a valid dex checksum and SHA-1. A new name must also sort between the same neighbours in
 that dex's string table (`com.android.shell` < name < `com.termux`), or ART rejects `am`:
-`com.tenrex` does, `com.tnxlab` would not. `ci-bootstrap-f1cec3c` is still the `com.cdxlab`
-build; a bootstrap compiled for `com.tenrex` needs no rename (set `BOOTSTRAP_PKG` to it).
+`com.tenrex` does, `com.tnxlab` would not. `ci-bootstrap-f1cec3c` is a `com.cdxlab` build;
+later ones are compiled for `com.tenrex` and need no rename.
 
 After the rename, `fix-bootstrap.py BOOTSTRAP.zip PREFIX ARCH DROP...` repairs two faults of
 `ci-bootstrap-f1cec3c`: it ships `dpkg-perl`, which Depends on `clang` (not installed), so apt
 refused every install ("Unmet dependencies"); and its second stage has empty
 `TERMUX_PACKAGE_MANAGER`/`TERMUX_PACKAGE_ARCH`, so no postinst ran on first launch (no
-editor/pager alternatives, no Python bytecode). `DROP_PACKAGES` in `ci/apk.env` lists what goes
-(`dpkg-perl dpkg-scanpackages`); the script removes them as `dpkg --remove` would and sets
+editor/pager alternatives, no Python bytecode). `DROP_PACKAGES` lists what goes
+(`dpkg-perl dpkg-scanpackages` for that bootstrap); the script removes them as `dpkg --remove` would and sets
 the two variables to `apt` and the arch. It refuses if a package that stays depends on one that
-goes. Checked on both bootstraps (arm, aarch64). The real fix belongs in the bootstrap recipe
-in `codex-logged-in-armv7`; until then this runs on every build.
+goes. The recipe has both fixes since 2026-12-21, so on later bootstraps the script finds
+nothing to do.
 
 An app updated in place keeps the prefix its first install made, so a phone that ran 0.7.3 still has
 `dpkg-perl` after updating. `frontend/prefix/libexec/cdxlab/fix-prefix.sh` (run by the app after each
@@ -76,11 +104,12 @@ exit code: `/home/builder/bootstrap.exit`. Output: `bootstrap-<arch>.zip` in
 cleanup step in `build-both.sh`.
 
 The build is an ordinary unprivileged container. `bootstrap.sh` adds `openssl`,
-`ca-certificates`, `git`, `ripgrep` and `proot-distro`, and makes three edits to the fetched
-`termux-packages` tree: it copies the NDK toolchain where upstream uses fuse-overlayfs,
+`ca-certificates`, `git`, `ripgrep`, `proot-distro`, `openssh` and `python`, and edits the fetched
+`termux-packages` tree (all of it in `docs/BOOTSTRAP-RECIPE.md` of the recipe repo). Among others it copies the NDK toolchain where upstream uses fuse-overlayfs,
 replaces the stale `bzip2` package name with `libbz2`, and exports the app paths to
 `termux-tools`, whose configure otherwise falls back to `com.termux` and leaves `pkg` and the
-login script pointing at the wrong app. The tree is fetched at upstream `master` unless
+login script pointing at the wrong app; and it packs only the packages asked for and their
+dependencies, where upstream's script takes every package the compile produced. The tree is fetched at upstream `master` unless
 `TERMUX_PACKAGES_REF` is set; the first run used `b86aa10b` (2026-11-28).
 
 After a rebuild, search the unpacked zip for `/data/data/com.termux`; a successful exit code
