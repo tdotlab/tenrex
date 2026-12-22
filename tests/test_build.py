@@ -80,10 +80,12 @@ class Case(unittest.TestCase):
             z.writestr(STAGE, 'export TERMUX_PACKAGE_MANAGER="%s"\nexport TERMUX_PACKAGE_ARCH="%s"\n' % (manager, arch))
         return self.path("bootstrap.zip")
 
-    def apk(self, files):
+    def apk(self, files, left_out=()):
         with zipfile.ZipFile(self.path("app.apk"), "w") as z:
             for name, data in files.items():
-                z.writestr("assets/cdxlab/prefix/" + name, data)
+                if name not in left_out:
+                    z.writestr("assets/cdxlab/prefix/" + name, data)
+            z.writestr("assets/cdxlab/overlay.txt", "".join("644 %d %s\n" % (len(d), n) for n, d in files.items()))
         return self.path("app.apk")
 
     def problems(self, apk):
@@ -148,6 +150,13 @@ class CheckApk(Case):
         found = self.problems(self.apk({"bin/codex": codex, "var/cache/cdxlab/debs/openssh.deb": self.read("openssh.deb")}))
         self.assertEqual(found, ["bin/sshd needs libcrypto.so.4, which is not in lib",
                                  "package openssh depends on ldns, which is not there"])
+
+    def test_a_listed_file_that_was_not_packed(self):
+        """Python's cache folder, in the GitHub builds up to 0.7.5: the app stopped there."""
+        codex, cache = self.build("codex", program=True), "libexec/cdxlab/__pycache__/retarget.cpython-312.pyc"
+        self.bootstrap({}, {})
+        found = self.problems(self.apk({"bin/codex": codex, cache: b"x"}, left_out=[cache]))
+        self.assertEqual(found, [cache + " is to be installed, but is not in the APK as listed"])
 
     def test_the_first_bootstraps_faults(self):
         codex = self.build("codex", program=True)

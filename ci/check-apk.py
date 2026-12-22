@@ -6,6 +6,7 @@
 Puts together the bootstrap, the APK's own files (assets/cdxlab/prefix) and the .debs among
 them, then checks that
 
+- every file the app is told to install (overlay.txt) is in the APK, or it stops there;
 - every program and library finds the libraries it was linked to (Termux's packages move on:
   an openssh built for OpenSSL 4 cannot start next to the bootstrap's OpenSSL 3);
 - every package has what it depends on, or apt refuses to install anything;
@@ -25,6 +26,7 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..", "frontend", "prefix", "libexec", 
 from elf import ANDROID, Elf  # noqa: E402
 import retarget  # noqa: E402
 
+LIST = "assets/cdxlab/overlay.txt"
 ASSETS = "assets/cdxlab/prefix/"
 STAGE = "etc/termux/termux-bootstrap/second-stage/termux-bootstrap-second-stage.sh"
 # Termux's own test programs, linked to a sanitizer only its build machines have.
@@ -136,7 +138,13 @@ def main(apk, bootstrap):
             p.add(n[len(ASSETS):], data)
     if "bin/codex" not in p.elves:
         sys.exit("no Codex in %s" % apk)
-    bad = list(p.problems())
+    sizes = {i.filename: i.file_size for i in z.infolist()}
+    bad = []
+    for line in z.read(LIST).decode().splitlines():
+        _, size, name = line.split(" ", 2)
+        if sizes.get(ASSETS + name) != int(size):
+            bad.append("%s is to be installed, but is not in the APK as listed" % name)
+    bad += p.problems()
     for b in bad:
         print("::error::" + b)
     if bad:

@@ -105,6 +105,10 @@ else
     echo "warning: no codex-code-mode-host for $CARCH; code mode falls back to direct tools"
 fi
 cp -r "$FRONT/prefix/." "$A/prefix/"
+# Python leaves its cache beside retarget.py when a build script imports it. The packager skips
+# folders that start with _, so it would be in the list below but not in the APK, and the app
+# stops installing at the first file it cannot find.
+find "$A/prefix" -name __pycache__ -prune -exec rm -rf {} +
 if [ -d "$PAYLOAD/lib" ]; then
     mkdir -p "$A/prefix/lib"
     cp -r "$PAYLOAD/lib/." "$A/prefix/lib/"
@@ -122,7 +126,12 @@ cat "$A/overlay.txt"
 
 # The native build does not notice a changed .incbin file and would keep an old bootstrap.
 rm -rf app/build app/.cxx
-./gradlew --no-daemon --console=plain :app:assembleDebug
+for try in 1 2 3; do
+    ./gradlew --no-daemon --console=plain :app:assembleDebug 2>&1 | tee /tmp/gradle.log && break
+    # Maven Central turns busy builders away for a while; anything else is a real failure.
+    if [ "$try" = 3 ] || ! grep -q "status code 429" /tmp/gradle.log; then exit 1; fi
+    sleep 90
+done
 python3 - app/build/outputs/apk/debug/*"$ABI".apk "lib/$ABI/libtermux-bootstrap.so" "$BOOTSTRAP" <<'PY'
 import sys, zipfile
 apk, lib, bootstrap = sys.argv[1:]
