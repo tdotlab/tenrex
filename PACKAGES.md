@@ -33,7 +33,10 @@ Collect them here; build only when the maintainer asks for a version (2026-11-29
 The rename to Tenrex is in the source (2026-12-04) and ships with the next build. The five
 listed after 0.6.1 (reload after an app-server restart, retried replies, OpenSSH on 8023,
 slash commands, searching past chats) went into 0.7 (docs/ARCHITECTURE.md). 0.7.6 is fixes from
-an audit (2026-12-21, docs/STATUS.md); nothing else waits.
+an audit (2026-12-21, docs/STATUS.md).
+
+Asked for 2026-12-22 and in 0.8.0: what Lemux 0.6 got, where it applies, above all merging the seams
+between the app and Termux (docs/DECISIONS.md).
 
 ## Route: repackage instead of compile (used for Codex in 0.3)
 

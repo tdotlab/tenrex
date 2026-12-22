@@ -62,9 +62,6 @@ See Approval modes in ARCHITECTURE.md.
 - Android's packager leaves out assets in folders whose name starts with `_`. Python's
   `__pycache__` got into `overlay.txt` that way without being in the APK, and the app stopped
   installing there (0.7.2 to 0.7.5). `build-app.sh` removes it and `ci/check-apk.py` compares.
-- `build-app.sh` deletes `app/build` first and checks the APK contains the bootstrap: the
-  native build does not notice a changed bootstrap file, and one rebuild silently produced
-  the previous APK.
 - `build/fetch.sh` in the recipe repo runs `git clean -fdq` on the prepared checkout.
 
 ## Emulation checks (no phone needed)
@@ -73,8 +70,8 @@ Termux's own docker image plus qemu-user-static reproduces first launch well eno
 bootstrap and prefix changes; `ci/start-prefix.sh` does it for an APK. By hand: `apt-get install qemu-user-static`, start `dockerd`, pull
 `mirror.gcr.io/termux/termux-docker:aarch64` (or `:arm`), `docker export` to a directory,
 mount `binfmt_misc` as root and register `qemu-aarch64` with flags `POF` (no
-`--privileged`). Extract the bootstrap zip (inside the APK as `lib/<abi>/libtermux-bootstrap.so`;
-the zip starts at the first `PK` header) into `data/data/com.tenrex/files/usr`, apply
+`--privileged`). Extract the bootstrap zip (`assets/bootstrap.zip` in the APK; up to 0.7.6 inside
+`lib/<abi>/libtermux-bootstrap.so`, from the first `PK` header) into `data/data/com.tenrex/files/usr`, apply
 `SYMLINKS.txt` (target is the left column, link the right), copy the overlay assets,
 `chown` to 1000 and run with `chroot --userspec=1000:1000` (Termux scripts refuse root, and a
 root run leaves a stale second-stage `.lock`). Create `data/data/com.tenrex/cache`. The
@@ -87,7 +84,12 @@ when `account` is null. Approval requests offer `accept`, an "always allow this 
 prefix" amendment and `cancel`, not `decline` or `acceptForSession`. The arm64 Codex
 (0.172.0/0.174.0) has not been probed for these.
 When the activity is created in the background (launched over a locked screen) Android
-refuses to start the terminal service; the patch binds it in `onResume` instead.
+refuses to start the terminal service; `Terminals.connect()` runs again in `onResume`.
+
+Android 11 pads a dialog's window by its theme's old background even when that is replaced, which left
+a strip under every sheet: `Ui.underBars` sets the padding to 0. Android has more than one path to an
+app's folder (`/data/data/X`, `/data/user/0/X`), so compare inodes, not names (`Setup.checkPlace`).
+Robolectric's `Os.chmod` and `symlink` do nothing.
 
 ## 32-bit specifics
 
