@@ -3,10 +3,13 @@ package com.termux.app.codex;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
+import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -45,29 +48,12 @@ import static com.termux.app.codex.Json.put;
  * live beside it: {@link Transcript}, {@link Composer}, {@link ChatDrawer}, {@link ServerRequests},
  * {@link SignInScreen}, {@link SettingsSheet}, {@link ModelChoice}, {@link ApprovalMode} and
  * {@link WorkingFolder}.
- * The Termux specifics (bootstrap, service, terminal) live in the subclass, which is Termux's own
- * TermuxActivity (patched by frontend/patch-termux.py): one activity, a Chat tab and a Terminal tab.
+ * One activity, a Chat tab and a Terminal tab. What needs Termux's classes (the shells and the view
+ * that paints them) is behind {@link TerminalTab}, which the subclass brings.
  */
-public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompatActivity implements CodexClient.Listener {
+public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompatActivity implements CodexClient.Listener, Setup.Listener {
 
-    protected abstract void ensureBootstrap(Runnable done);
-    protected abstract void startBackgroundService();
-    protected abstract String terminalTitle();
-    protected abstract String terminalSubtitle();
-    protected abstract void newTerminalSession();
-    /** Focus (and so the keyboard) moves to the terminal when shown and leaves it when hidden. */
-    protected abstract void onTerminalTabShown(boolean shown);
-    // Terminal sessions, listed in our own drawer instead of Termux's.
-    protected abstract int terminalSessionCount();
-    protected abstract int terminalCurrentSession();
-    protected abstract String terminalSessionLabel(int i);
-    protected abstract String terminalSessionDetail(int i);
-    protected abstract void switchTerminalSession(int i);
-    protected abstract void closeTerminalSession(int i);
-    protected abstract void renameTerminalSession(int i, String name);
-    protected abstract void openTerminalSettings();
-    protected abstract boolean terminalExtraKeysShown();
-    protected abstract void setTerminalExtraKeysShown(boolean shown);
+    abstract TerminalTab createTerminal();
 
     static final String APP_NAME = "Tenrex";
 
@@ -89,8 +75,15 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     DrawerLayout mDrawer;
     private TextView mTitle, mSubtitle, mBanner, mStatusText, mStatusTime;
     private TextView mTabChat, mTabTerminal, mPlus;
-    private View mStatusBar, mEmpty, mChatColumn, mTerminalArea;
+    private View mStatusBar, mEmpty, mChatColumn, mMainColumn;
+    private FrameLayout mRoot;          // everything; the setup and crash pages go over the rest
+    private View mOverlay;
+    private final Rect mInsets = new Rect();
+    TerminalTab mTerminal;
     boolean mTerminalTab;
+    private boolean mTerminalReady;     // the Linux side is there: a shell can start
+    private boolean mStarted;           // set up, and the chat has been let loose
+    private Intent mAsked;              // a share or the Terminal shortcut, until there is a chat for it
 
     OpenChat mChat = new OpenChat();
     String mThreadId;                   // mChat's id
@@ -117,34 +110,140 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mModels = new ModelChoice(this, mPrefs);
         mApprovals = new ApprovalMode(this, mPrefs);
         mFolder = new WorkingFolder(this, mPrefs);
-        if (Build.VERSION.SDK_INT >= 21) {
-            getWindow().setStatusBarColor(Ui.BG);
-            getWindow().setNavigationBarColor(Ui.BG);
-        }
+        Crash.install(this);
+        Ui.underBars(getWindow());
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-    }
-
-    /**
-     * Called by the subclass once its own layout is set: moves {@code terminalArea} (Termux's
-     * terminal, extra keys and session drawer) into the tab stack under the shared header.
-     */
-    protected final void installChat(View terminalArea) {
-        ViewGroup root = (ViewGroup) terminalArea.getParent();
-        int index = root.indexOfChild(terminalArea);
-        root.removeView(terminalArea);
-        mTerminalArea = terminalArea;
-        View shell = buildUi(terminalArea);
-        ViewGroup.LayoutParams lp = root instanceof LinearLayout
-            ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            : new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        root.addView(shell, index, lp);
+        mTerminal = createTerminal();
+        mRoot = new FrameLayout(this);
+        mRoot.setBackgroundColor(Ui.BG);
+        mRoot.addView(buildUi(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mRoot.setOnApplyWindowInsetsListener((v, i) -> {
+            mInsets.set(i.getSystemWindowInsetLeft(), i.getSystemWindowInsetTop(), i.getSystemWindowInsetRight(), i.getSystemWindowInsetBottom());
+            if (Build.VERSION.SDK_INT >= 28 && i.getDisplayCutout() != null) {
+                android.view.DisplayCutout hole = i.getDisplayCutout();
+                mInsets.set(Math.max(mInsets.left, hole.getSafeInsetLeft()), Math.max(mInsets.top, hole.getSafeInsetTop()),
+                    Math.max(mInsets.right, hole.getSafeInsetRight()), Math.max(mInsets.bottom, hole.getSafeInsetBottom()));
+            }
+            inset();
+            return i.consumeSystemWindowInsets();
+        });
+        setContentView(mRoot);
+        Status.appOpen(true);
+        if (savedInstanceState == null) mAsked = getIntent();
         showTab(mPrefs.getBoolean("terminalTab", false), false);
         refreshChips();
         refreshHeader();
         updateWorking();
         mClient.addListener(this);
-        banner("Preparing the Linux environment", false);
-        ensureBootstrap(this::afterBootstrap);
+        String crash = Crash.last(this);
+        if (crash == null) begin();
+        else overlay(CrashPage.build(this, crash, () -> { overlay(null); begin(); }));
+    }
+
+    /** The app draws behind the system's bars, so that nothing is cut off at the edges; what must
+     *  not be under them is moved in here. */
+    private void inset() {
+        Rect i = mInsets;
+        mMainColumn.setPadding(i.left, i.top, i.right, i.bottom);
+        mChats.mView.setPadding(i.left, i.top, 0, i.bottom);
+        if (mOverlay != null) mOverlay.setPadding(i.left, i.top, i.right, i.bottom);
+    }
+
+    /** A page over everything else, or null for none. */
+    private void overlay(View page) {
+        if (mOverlay != null) mRoot.removeView(mOverlay);
+        mOverlay = null;
+        if (page != null) {
+            hideKeyboard();
+            FrameLayout f = new FrameLayout(this);
+            f.setBackgroundColor(Ui.BG);
+            f.setClickable(true);
+            f.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            mOverlay = f;
+            mRoot.addView(f, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            inset();
+        }
+        // Behind a page nothing can be reached, by a screen reader or a keyboard either.
+        mDrawer.setVisibility(page == null ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    // ------------------------------------------------------------------ first launch
+
+    /** Not set up yet, or an update brought a newer Codex: do that first. Any other launch goes
+     *  straight to the chat. */
+    private void begin() {
+        if (Setup.ready(this) && !Setup.running()) { started(); return; }
+        Setup.listen(this);
+        Setup.start(this);
+        mSetupPage = new SetupPage(this, () -> {
+            // Only Codex is missing; the terminal does not need it.
+            mTerminalReady = true;
+            overlay(null);
+            banner("Codex isn't installed. Tap to try again.", true);
+            if (mTerminalTab) mTerminal.shown(true);
+            else showTab(true, true);
+        });
+        overlay(mSetupPage.mView);
+    }
+
+    private SetupPage mSetupPage;
+
+    @Override
+    public void setup() {
+        if (mSetupPage == null || isFinishing() || isDestroyed()) return;
+        mSetupPage.setup();
+        if (Setup.step() != Setup.Step.DONE) return;
+        Setup.unlisten(this);
+        mSetupPage = null;
+        overlay(null);
+        hideBanner();
+        started();
+    }
+
+    private void started() {
+        mStarted = true;
+        mTerminalReady = true;
+        CodexOverlay.quietMotd();
+        CodexOverlay.installSkills();
+        CodexOverlay.installPackagesAsync(this);
+        if (mTerminalTab) mTerminal.shown(true);
+        startCodex();
+        deliver();
+    }
+
+    // ------------------------------------------------------------------ asked for from outside
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        mAsked = intent;
+        if (mStarted) deliver();
+    }
+
+    /** The Terminal shortcut, or text and files from Android's share sheet: those go in the message
+     *  box of the chat that is open, to be sent or thrown away. */
+    private void deliver() {
+        Intent i = mAsked;
+        mAsked = null;
+        String action = i == null ? null : i.getAction();
+        if (action == null) return;
+        if (action.endsWith(".TERMINAL")) { showTab(true, true); return; }
+        boolean one = action.equals(Intent.ACTION_SEND);
+        if (!one && !action.equals(Intent.ACTION_SEND_MULTIPLE)) return;
+        showTab(false, true);
+        List<Uri> files = new ArrayList<>();
+        if (one) {
+            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (u != null) files.add(u);
+        } else {
+            ArrayList<Uri> us = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (us != null) files.addAll(us);
+        }
+        // Another app must not have us read our own files by path.
+        for (int n = files.size() - 1; n >= 0; n--) if (!"content".equals(files.get(n).getScheme())) files.remove(n);
+        CharSequence text = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        if (text != null && text.length() > 0) mComposer.insert(text.toString());
+        mComposer.attach(files);
     }
 
     @Override
@@ -157,12 +256,15 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     protected void onDestroy() {
         if (mComposer != null) mComposer.mDictation.stopDictation(false);
         mClient.removeListener(this);
+        Setup.unlisten(this);
+        Status.appOpen(false);
         mMain.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 
     @Override
     public void onBackPressed() {
+        if (mOverlay != null) { moveTaskToBack(true); return; }
         if (mDrawer != null && mDrawer.isDrawerOpen(Gravity.START)) { mDrawer.closeDrawer(Gravity.START); return; }
         if (mComposer != null && mComposer.mDictation.listening()) { mComposer.mDictation.stopDictation(true); return; }
         if (mTerminalTab) { showTab(false, true); return; }
@@ -185,7 +287,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
 
     // ------------------------------------------------------------------ tabs
 
-    protected final void showChatTab() { if (mTerminalTab) showTab(false, true); }
+    final void showChatTab() { if (mTerminalTab) showTab(false, true); }
 
     void showTab(boolean terminal, boolean user) {
         if (mChatColumn == null) return;
@@ -196,22 +298,22 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             mComposer.mDictation.stopDictation(true);
             mComposer.mInput.clearFocus();
             mChatColumn.setVisibility(View.GONE);
-            ((ViewGroup) mTerminalArea).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-            mTerminalArea.setVisibility(View.VISIBLE);
+            ((ViewGroup) mTerminal.view()).setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            mTerminal.view().setVisibility(View.VISIBLE);
         } else {
-            // INVISIBLE, not GONE: the terminal keeps its size, so a session can start behind the
-            // chat. Blocking focus keeps Termux's own focus requests (and keyboard) off it.
-            ((ViewGroup) mTerminalArea).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-            mTerminalArea.setVisibility(View.INVISIBLE);
+            // INVISIBLE, not GONE: the terminal keeps its size, so what runs in it is not told of a
+            // new one each time. Blocking focus keeps the keyboard with the chat.
+            ((ViewGroup) mTerminal.view()).setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            mTerminal.view().setVisibility(View.INVISIBLE);
             mChatColumn.setVisibility(View.VISIBLE);
         }
         mDrawer.closeDrawer(Gravity.START, false);
         mChats.styleDrawer();
         styleTab(mTabChat, !terminal);
         styleTab(mTabTerminal, terminal);
-        mPlus.setContentDescription(terminal ? "New terminal session" : "New chat");
+        mPlus.setContentDescription(terminal ? "New terminal" : "New chat");
         refreshHeader();
-        if (changed || !user) onTerminalTabShown(terminal);
+        if (changed && mTerminalReady) mTerminal.shown(terminal);
         if (!terminal && changed) hideKeyboard();
     }
 
@@ -221,15 +323,14 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         t.setBackground(selected ? Ui.round(this, Ui.ACCENT, 14, 0) : null);
     }
 
-    /** The subclass calls this when sessions or their titles change. */
-    protected final void refreshTerminalHeader() {
+    /** The terminals, or their titles, changed. */
+    final void refreshTerminalHeader() {
         if (!mTerminalTab) return;
         refreshHeader();
         if (mDrawer != null && mDrawer.isDrawerOpen(Gravity.START)) mChats.renderSessions();
     }
 
-    /** Termux's own drawer is never shown; anything that opens it lands here. */
-    protected final void openAppDrawer() {
+    final void openAppDrawer() {
         if (mDrawer != null) mDrawer.openDrawer(Gravity.START);
     }
 
@@ -240,31 +341,6 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     }
 
     // ------------------------------------------------------------------ starting Codex
-
-    private void afterBootstrap() {
-        try { startBackgroundService(); } catch (Exception ignored) {}
-        CodexOverlay.quietMotd();
-        if (CodexOverlay.isCurrent(this)) {
-            CodexOverlay.installSkills();
-            CodexOverlay.installPackagesAsync(this);
-            startCodex();
-            return;
-        }
-        banner("Installing Codex", false);
-        final Context ctx = getApplicationContext();
-        new Thread(() -> {
-            try {
-                CodexOverlay.install(ctx, (what, done, total) -> mMain.post(() ->
-                    banner("Installing Codex  " + (total > 0 ? done * 100 / total : 0) + "%", false)));
-                CodexOverlay.installSkills();
-                CodexOverlay.installPackagesAsync(ctx);
-                mMain.post(this::startCodex);
-            } catch (Exception e) {
-                final String m = String.valueOf(e.getMessage());
-                mMain.post(() -> banner("Could not install Codex: " + m, true));
-            }
-        }, "codex-install").start();
-    }
 
     private void startCodex() {
         if (mClient.getState() == CodexClient.State.READY) { onReady(); return; }
@@ -282,8 +358,10 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mClient.getState() == CodexClient.State.READY || mClient.getState() == CodexClient.State.STARTING) {
             mRestartWanted = true;
             mClient.stop();
-        } else {
+        } else if (Setup.ready(this)) {
             startCodex();
+        } else {
+            begin(); // the terminal was opened past a setup that had failed
         }
     }
 
@@ -1014,15 +1092,14 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mBanner.setText(text);
         mBanner.setTextColor(actionable ? Ui.AMBER : Ui.MUTED);
         mBanner.setVisibility(View.VISIBLE);
-        mBanner.setOnClickListener(actionable ? v -> {
-            if (mClient.getState() == CodexClient.State.EXITED || mClient.getState() == CodexClient.State.STOPPED) startCodex();
-            else afterBootstrap();
-        } : null);
+        mBanner.setOnClickListener(actionable ? v -> restartCodex() : null);
     }
 
     private void hideBanner() { mBanner.setVisibility(View.GONE); }
 
     boolean fullLabels() { return mPrefs.getBoolean("fullLabels", false); }
+    /** Thinking stays in the open instead of folding away with the work around it. */
+    boolean showThinking() { return mPrefs.getBoolean("showThinking", false); }
     boolean showUsed() { return mPrefs.getBoolean("usageUsed", false); }
 
     private String contextLabel() {
@@ -1033,8 +1110,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
     void refreshHeader() {
         if (mTitle == null) return;
         if (mTerminalTab) {
-            mTitle.setText(terminalTitle());
-            mSubtitle.setText(terminalSubtitle());
+            mTitle.setText(mTerminal.title());
+            mSubtitle.setText(mTerminal.subtitle());
             return;
         }
         String title = mThreadName;
@@ -1081,13 +1158,14 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
 
     // ------------------------------------------------------------------ views
 
-    private View buildUi(View terminalArea) {
+    private View buildUi() {
         mDrawer = new DrawerLayout(this);
         mDrawer.setBackgroundColor(Ui.BG);
         mDrawer.setScrimColor(0x99000000);
 
         LinearLayout main = Ui.column(this);
         main.setBackgroundColor(Ui.BG);
+        mMainColumn = main;
 
         // One header for both tabs: menu, title, the Chat | Terminal switch, new.
         LinearLayout bar = Ui.row(this);
@@ -1105,6 +1183,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         titles.addView(mTitle);
         titles.addView(mSubtitle);
         Ui.margins(mSubtitle, 0, dp(3), 0, 0);
+        titles.setOnClickListener(v -> { if (mTerminalTab && mTerminal.count() > 0) mTerminal.textMenu(); });
         LinearLayout pill = Ui.row(this);
         pill.setBackground(Ui.round(this, Ui.SURFACE, 17, Ui.BORDER));
         pill.setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -1117,7 +1196,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mPlus = icon("+", "New chat");
         mPlus.setTextSize(24);
         mPlus.setOnClickListener(v -> {
-            if (mTerminalTab) newTerminalSession();
+            if (mTerminalTab) mTerminal.add();
             else newChat();
             refreshHeader();
         });
@@ -1130,12 +1209,14 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         main.addView(Sheets.divider(this));
 
         FrameLayout stack = new FrameLayout(this);
-        stack.addView(terminalArea, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        stack.addView(mTerminal.view(), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout chat = Ui.column(this);
         chat.setBackgroundColor(Ui.BG);
         chat.setClickable(true);
-        mChatColumn = chat;
-        stack.addView(chat, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        SwipeFrame swipe = new SwipeFrame(this, this::openAppDrawer);
+        swipe.addView(chat, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        mChatColumn = swipe;
+        stack.addView(swipe, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         main.addView(stack, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         mBanner = Ui.text(this, 13, Ui.MUTED);

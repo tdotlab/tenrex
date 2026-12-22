@@ -1,35 +1,46 @@
 package com.termux.app.codex;
 
-import android.os.Bundle;
+import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 
-/** The chat with nothing behind the Terminal tab. */
+import java.util.ArrayList;
+import java.util.List;
+
+/** The chat with a stand-in behind the Terminal tab, which only remembers what it was asked. */
 public class TestActivity extends CodexChatActivity {
 
-    @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);
-        LinearLayout root = new LinearLayout(this);
-        FrameLayout terminal = new FrameLayout(this);
-        root.addView(terminal);
-        setContentView(root);
-        installChat(terminal);
+    static final class FakeTerminal implements TerminalTab {
+        final FrameLayout view;
+        final List<String> names = new ArrayList<>();
+        int current = -1;
+        boolean shown, keys = true, lit;
+        int size = 9, menus;
+
+        FakeTerminal(CodexChatActivity a) { view = new FrameLayout(a); }
+
+        @Override public View view() { return view; }
+        @Override public void shown(boolean on) { shown = on; if (on && names.isEmpty()) add(); }
+        @Override public String title() { return current < 0 ? "Terminal" : names.get(current); }
+        @Override public String subtitle() { return "~"; }
+        @Override public int count() { return names.size(); }
+        @Override public int current() { return current; }
+        @Override public String label(int i) { return names.get(i); }
+        @Override public String detail(int i) { return ""; }
+        @Override public void select(int i) { current = i; }
+        @Override public void add() { names.add("Terminal " + (names.size() + 1)); current = names.size() - 1; }
+        @Override public void rename(int i, String name) { names.set(i, name); }
+        @Override public void close(int i) { names.remove(i); current = names.size() - 1; }
+        @Override public void textMenu() { menus++; }
+        @Override public boolean keysShown() { return keys; }
+        @Override public void showKeys(boolean on) { keys = on; }
+        @Override public int textSize() { return size; }
+        @Override public void stepText(boolean larger) { size += larger ? 1 : -1; }
+        @Override public boolean screenOn() { return lit; }
+        @Override public void setScreenOn(boolean on) { lit = on; }
+        @Override public void storage() {}
     }
 
-    @Override protected void ensureBootstrap(Runnable done) { done.run(); }
-    @Override protected void startBackgroundService() {}
-    @Override protected String terminalTitle() { return ""; }
-    @Override protected String terminalSubtitle() { return ""; }
-    @Override protected void newTerminalSession() {}
-    @Override protected void onTerminalTabShown(boolean shown) {}
-    @Override protected int terminalSessionCount() { return 0; }
-    @Override protected int terminalCurrentSession() { return 0; }
-    @Override protected String terminalSessionLabel(int i) { return ""; }
-    @Override protected String terminalSessionDetail(int i) { return ""; }
-    @Override protected void switchTerminalSession(int i) {}
-    @Override protected void closeTerminalSession(int i) {}
-    @Override protected void renameTerminalSession(int i, String name) {}
-    @Override protected void openTerminalSettings() {}
-    @Override protected boolean terminalExtraKeysShown() { return false; }
-    @Override protected void setTerminalExtraKeysShown(boolean shown) {}
+    FakeTerminal mFake;
+
+    @Override TerminalTab createTerminal() { return mFake = new FakeTerminal(this); }
 }

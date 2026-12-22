@@ -48,6 +48,9 @@ dependencies {
 java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
 
 sourceSets.main.java.srcDirs = ["src/main/java", findProperty("frontendJava") ?: "../java"]
+// The half that needs Termux's own classes. TestActivity brings a stand-in for the Terminal tab.
+sourceSets.main.java.exclude "com/termux/app/TermuxActivity.java", "com/termux/app/terminal/**",
+    *["Background", "Terminals", "TerminalPage", "TenrexActivity"].collect { "com/termux/app/codex/${it}.java".toString() }
 tasks.withType(JavaCompile).configureEach { options.encoding = "UTF-8" }
 
 test {

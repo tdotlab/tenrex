@@ -9,4 +9,5 @@ public class TermuxShellEnvironment {
     public HashMap<String, String> getEnvironment(Context context, boolean isFailSafe) {
         return new HashMap<>(System.getenv());
     }
+    public static void writeEnvironmentToFile(Context context) {}
 }

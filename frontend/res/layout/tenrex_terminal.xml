@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Inflated rather than built in code: a View only gets its scrollbar from XML. -->
+<com.termux.view.TerminalView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/tenrex_terminal"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:defaultFocusHighlightEnabled="false"
+    android:focusableInTouchMode="true"
+    android:scrollbarThumbVertical="@drawable/tenrex_scrollbar"
+    android:scrollbars="vertical"
+    tools:ignore="UnusedAttribute" />

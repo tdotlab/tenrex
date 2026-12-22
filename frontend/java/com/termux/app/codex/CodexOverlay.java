@@ -36,8 +36,9 @@ public final class CodexOverlay {
     public static String codexPath() { return prefix() + "/bin/codex"; }
 
     // Lines under 40 columns, so a phone at a large font does not wrap them.
-    static final String MOTD = "\nTenrex terminal.\n\nPackages, from Termux's repositories:\n"
-        + "  pkg search <query>\n  pkg install <package>\n  pkg upgrade\n\n";
+    static final String MOTD = "\nTenrex terminal. Codex works in these\nsame files.\n\n"
+        + "  pkg install NAME   add a program\n  pkg search WORD    look for one\n"
+        + "  tenrex             more commands\n\n";
 
     /** Termux's welcome (links to termux.dev, its community, donations) becomes a short one of
      *  ours. Checked on every start, since a termux-tools upgrade puts the stock one back; an
@@ -57,7 +58,7 @@ public final class CodexOverlay {
     private static final String SKILL_MARK = "tenrex-managed:";
     /** The app was called Abrax before the rename: a copy it installed is removed on update. */
     private static final String OLD_SKILL_MARK = "abrax-managed:";
-    private static final String[] SKILLS = { "past-chats" };
+    private static final String[] SKILLS = { "past-chats", "phone" };
 
     /** Our Codex skills (shipped in share/cdxlab/skills) go to ~/.agents/skills/tenrex-NAME,
      *  where Codex finds user skills. Refreshed while they carry our marker line; once the
@@ -103,6 +104,25 @@ public final class CodexOverlay {
 
     public static boolean isCurrent(Context ctx) {
         return new File(codexPath()).canExecute() && stampFor(ctx).equals(readText(stampFile()));
+    }
+
+    /** Bytes of everything in the list, in the 4 KB blocks they take up, and of the largest file.
+     *  Null when the APK carries no list. */
+    static long[] size(Context ctx) {
+        long total = 0, largest = 0;
+        try (BufferedReader r = new BufferedReader(new InputStreamReader(ctx.getAssets().open(LIST), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.trim().split(" ", 3);
+                if (f.length != 3) continue;
+                long n = (Long.parseLong(f[1]) + 4095) / 4096 * 4096;
+                total += n;
+                largest = Math.max(largest, n);
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        return new long[]{total, largest};
     }
 
     private static final Object INSTALL_LOCK = new Object();
@@ -264,6 +284,12 @@ public final class CodexOverlay {
         env.put("COLORTERM", "truecolor");
         env.put("CODEX_LAB", "1");
         return env;
+    }
+
+    static void writeText(File f, String text) {
+        try (OutputStream out = new FileOutputStream(f)) {
+            out.write(text.getBytes(StandardCharsets.UTF_8));
+        } catch (Exception ignored) {}
     }
 
     static String readText(File f) {

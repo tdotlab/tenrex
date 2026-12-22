@@ -1,0 +1,33 @@
+#!/data/data/com.tenrex/files/usr/bin/sh
+# The phone's side of the terminal, in one command. The longer termux-* commands it calls still
+# work, and packages' own scripts use them.
+case "${1:-help}" in
+    storage) exec termux-setup-storage ;;
+    awake) termux-wake-lock && echo "Keeping the phone awake. Undo with: tenrex sleep" ;;
+    sleep) termux-wake-unlock && echo "The phone may sleep again" ;;
+    open)
+        [ -n "${2:-}" ] || { echo "Open what? tenrex open FILE, or tenrex open https://..." >&2; exit 2; }
+        case "$2" in http://*|https://*) exec termux-open-url "$2" ;; *) exec termux-open "$2" ;; esac ;;
+    share)
+        [ -n "${2:-}" ] || { echo "Share what? tenrex share FILE" >&2; exit 2; }
+        exec termux-open --send "$2" ;;
+    reload) exec termux-reload-settings ;;
+    help|-h|--help)
+        # Under 48 columns: a small phone's terminal is not much wider.
+        cat <<'HELP'
+tenrex storage     put the phone's folders
+                   in ~/storage
+tenrex awake       keep the phone awake
+tenrex sleep       let it sleep again
+tenrex open FILE   open a file or web page
+                   in another app
+tenrex share FILE  send a file to an app
+tenrex reload      read ~/.termux again
+
+pkg install NAME   add a program
+pkg search WORD    look for one
+codex              Codex in the terminal
+HELP
+        ;;
+    *) echo "tenrex: no such command: $1" >&2; exec "$0" help >&2 ;;
+esac

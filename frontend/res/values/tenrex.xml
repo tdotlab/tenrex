@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <color name="tenrex_bg">#FF0F0F0F</color>
+    <color name="tenrex_text">#FFECECEC</color>
+
+    <!-- Always dark, whatever the phone is set to. The colours match codex/Ui.java. -->
+    <style name="Theme.Tenrex" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="colorPrimary">@color/tenrex_text</item>
+        <item name="colorOnPrimary">@color/tenrex_bg</item>
+        <item name="colorSecondary">@color/tenrex_text</item>
+        <item name="colorOnSecondary">@color/tenrex_bg</item>
+        <item name="android:colorAccent">@color/tenrex_text</item>
+        <item name="android:windowBackground">@color/tenrex_bg</item>
+        <item name="android:statusBarColor">@color/tenrex_bg</item>
+        <item name="android:navigationBarColor">@color/tenrex_bg</item>
+        <!-- The copy and paste bar floats over the terminal instead of pushing it down. -->
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+    </style>
+
+    <string name="shortcut_terminal">Terminal</string>
+</resources>

@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Make TermuxActivity the one Tenrex activity: the chat and the terminal as two tabs.
+"""Strip termux-app down to what Tenrex is built on, and hook Tenrex into what is left.
 
-TermuxActivity becomes a subclass of codex/CodexChatActivity. Its own layout (the terminal and
-extra keys) is moved into the chat's tab stack by installChat(), and the hooks the chat needs are
-added at the end of the class. Termux's session drawer is never shown: the chat's drawer lists the
-sessions instead. A few files elsewhere get the terminal's look: colours, default font size, no
-session-switch toasts. Run on the termux-app checkout (argument: its root), before the rename.
+What stays is the part that makes this a computer: the terminal emulator and the view that paints
+it, the foreground service that holds shells and background programs, the shell environment, and
+the small pieces behind termux-open, termux-am and Android's file picker. Termux's own activity,
+settings, help, reports, dialogs, plugin entry points and their resources go; frontend/java holds
+Tenrex's. Run by apply.sh on the termux-app checkout (argument: its root), before the rename.
 Every anchor is asserted: an upstream change fails the build instead of half-patching.
+The sister app, Lemux (tdotlab/lemux), is cut out of termux-app the same way; a fix to an anchor
+here probably belongs there too.
 """
+import os
+import re
+import shutil
 import sys
 
 root = sys.argv[1]
@@ -30,6 +35,59 @@ def patch_file(rel, edits):
     open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
 
 
+def cut(rel, start, end, new=""):
+    """Replaces everything from start up to (not including) end, each of which must occur once."""
+    global src
+    path = f"{root}/{rel}"
+    src = open(path, encoding="utf-8").read()
+    assert src.count(start) == 1, f"patch-termux: {rel}: start {start[:60]!r} found {src.count(start)} times"
+    a = src.index(start)
+    b = src.find(end, a + len(start))
+    assert b > a, f"patch-termux: {rel}: end {end[:60]!r} not found"
+    src = src[:a] + new + src[b:]
+    open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
+
+
+APP = "app/src/main/java/com/termux"
+SHARED = "termux-shared/src/main/java/com/termux/shared"
+
+# ---------------------------------------------------------------- what goes
+
+# TermuxActivity and TermuxTerminalSessionActivityClient go too, but Tenrex has its own under the
+# same names (apply.sh copies those in after this runs).
+GONE = [
+    f"{APP}/app/TermuxActivity.java",
+    f"{APP}/app/TermuxInstaller.java",
+    f"{APP}/app/RunCommandService.java",
+    f"{APP}/app/activities",
+    f"{APP}/app/api",
+    f"{APP}/app/fragments",
+    f"{APP}/app/models",
+    f"{APP}/app/terminal/TermuxActivityRootView.java",
+    f"{APP}/app/terminal/TermuxSessionsListViewController.java",
+    f"{APP}/app/terminal/TermuxTerminalSessionActivityClient.java",
+    f"{APP}/app/terminal/TermuxTerminalViewClient.java",
+    f"{APP}/app/terminal/io",
+    "app/src/main/cpp",
+    "app/src/main/res/layout",
+    "app/src/main/res/xml",
+    "app/src/main/res/values-night",
+    "app/src/main/res/values/attrs.xml",
+    "app/src/main/res/values/colors.xml",
+    "app/src/main/res/values/styles.xml",
+    "app/src/main/res/values/themes.xml",
+    "app/src/main/res/drawable",
+    "app/src/main/res/mipmap-hdpi", "app/src/main/res/mipmap-mdpi", "app/src/main/res/mipmap-xhdpi",
+    "app/src/main/res/mipmap-xxhdpi", "app/src/main/res/mipmap-xxxhdpi",
+    "app/src/test/java/com/termux",
+]
+for rel in GONE:
+    path = f"{root}/{rel}"
+    assert os.path.exists(path), f"patch-termux: {rel} is gone already"
+    shutil.rmtree(path) if os.path.isdir(path) else os.remove(path)
+
+# ---------------------------------------------------------------- the terminal's look
+
 # The terminal's colours: the app's background and text instead of pure black and white
 # (foreground, background, cursor). A colors.properties file still overrides them.
 patch_file("terminal-emulator/src/main/java/com/termux/terminal/TerminalColorScheme.java", [
@@ -42,12 +100,6 @@ patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/prefer
     ("int defaultFontSize = Math.round(12 * dipInPixels);", "int defaultFontSize = Math.round(9 * dipInPixels);"),
 ])
 
-# The header already names the session; no toast on every switch.
-patch_file("app/src/main/java/com/termux/app/terminal/TermuxTerminalSessionActivityClient.java", [
-    ("        if (!mActivity.getProperties().areTerminalSessionChangeToastsDisabled()) {",
-     "        if (false) { // Tenrex: the header shows the session"),
-])
-
 # Extra keys: one slim row instead of two. HOME, END, PGUP and PGDN move to swipe-up popups on
 # the arrows, | and ~ on - and /. An extra-keys line in termux.properties still overrides.
 patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/properties/TermuxPropertyConstants.java", [
@@ -55,339 +107,172 @@ patch_file("termux-shared/src/main/java/com/termux/shared/termux/settings/proper
      """    public static final String DEFAULT_IVALUE_EXTRA_KEYS = "[['ESC','TAB','CTRL','ALT',{key: '-', popup: '|'},{key: '/', popup: '~'},{key: 'LEFT', popup: 'HOME'},{key: 'DOWN', popup: 'PGDN'},{key: 'UP', popup: 'PGUP'},{key: 'RIGHT', popup: 'END'}]]"; // Tenrex: single row"""),
 ])
 
-# A row is 34dp instead of 37.5dp.
-patch_file("app/src/main/res/layout/activity_termux.xml", [
-    ("""            android:id="@+id/terminal_toolbar_view_pager"
-            android:visibility="gone"
-            android:layout_width="match_parent"
-            android:layout_height="37.5dp\"""",
-     """            android:id="@+id/terminal_toolbar_view_pager"
-            android:visibility="gone"
-            android:layout_width="match_parent"
-            android:layout_height="34dp\""""),
+# Ctrl and Alt show that they are held: a lit key, not only a slightly whiter label.
+patch_file(f"{SHARED}/termux/extrakeys/SpecialButtonState.java", [
+    ("            button.setTextColor(value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor());",
+     """            button.setTextColor(value ? mExtraKeysView.getButtonActiveTextColor() : mExtraKeysView.getButtonTextColor());
+            button.setBackgroundColor(value ? mExtraKeysView.getButtonActiveBackgroundColor() : mExtraKeysView.getButtonBackgroundColor());"""),
+])
+patch_file(f"{SHARED}/termux/extrakeys/ExtraKeysView.java", [
+    ("""                        case MotionEvent.ACTION_UP:
+                            view.setBackgroundColor(mButtonBackgroundColor);
+                            stopScheduledExecutors();
+""", """                        case MotionEvent.ACTION_UP:
+                            view.setBackgroundColor(mButtonBackgroundColor);
+                            stopScheduledExecutors();
+                            // Tenrex: a key locked by a long press stays lit
+                            if (isSpecialButton(buttonInfo) && mSpecialButtons.get(SpecialButton.valueOf(buttonInfo.getKey())).isActive)
+                                view.setBackgroundColor(mButtonActiveBackgroundColor);
+"""),
 ])
 
-# The bar no longer swipes over to Termux's text-input page: the keys are its only page.
-patch_file("app/src/main/java/com/termux/app/terminal/io/TerminalToolbarViewPager.java", [
-    ("""        public int getCount() {
-            return 2;""",
-     """        public int getCount() {
-            return 1; // Tenrex: no swipe to the text-input page"""),
+# Before a shell has started the view is the app's background, not a black flash.
+patch_file("terminal-view/src/main/java/com/termux/view/TerminalView.java", [
+    ("            canvas.drawColor(0XFF000000);", "            canvas.drawColor(0XFF0F0F0F);"),
 ])
 
-# Key labels at 12sp instead of the button style's 14sp.
-patch_file("termux-shared/src/main/java/com/termux/shared/termux/extrakeys/ExtraKeysView.java", [
-    ("""                button.setAllCaps(mButtonTextAllCaps);
-                button.setPadding(0, 0, 0, 0);""",
-     """                button.setAllCaps(mButtonTextAllCaps);
-                button.setPadding(0, 0, 0, 0);
-                button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);"""),
+# ---------------------------------------------------------------- the service
+
+SERVICE = f"{APP}/app/TermuxService.java"
+patch_file(SERVICE, [
+    # codex/Terminals binds to it from another package.
+    ("    class LocalBinder extends Binder {", "    public class LocalBinder extends Binder {"),
+    ("""        runStartForeground();
+
+        SystemEventReceiver.registerPackageUpdateEvents(this);
+""", """        com.termux.app.codex.Background.attach(this);
+        runStartForeground();
+
+        SystemEventReceiver.registerPackageUpdateEvents(this);
+"""),
+    ("""        SystemEventReceiver.unregisterPackageUpdateEvents(this);
+
+        runStopForeground();
+""", """        SystemEventReceiver.unregisterPackageUpdateEvents(this);
+
+        com.termux.app.codex.Background.detach(this);
+        runStopForeground();
+"""),
+    # Quit stops Codex and SSH as well as the shells, and the service goes once it has.
+    ("""        mWantsToStop = true;
+        killAllTermuxExecutionCommands();
+        requestStopService();
+""", """        mWantsToStop = true;
+        killAllTermuxExecutionCommands();
+        com.termux.app.codex.Background.quit(this, this::requestStopService);
+"""),
+    # Commands sent by Termux's plugin apps. They need Termux's own package, so none can reach us.
+    ("""                case TERMUX_SERVICE.ACTION_SERVICE_EXECUTE:
+                    Logger.logDebug(LOG_TAG, "ACTION_SERVICE_EXECUTE intent received");
+                    actionServiceExecute(intent);
+                    break;
+""", ""),
+    ("""        // No need to recreate the activity since it likely just started and theme should already have applied
+        TermuxActivity.updateTermuxActivityStyling(this, false);
+
+""", ""),
+    ("    private synchronized void updateNotification() {\n        if (mWakeLock == null && ",
+     "    public synchronized void updateNotification() {\n        if (!com.termux.app.codex.Background.wanted() && mWakeLock == null && "),
+])
+cut(SERVICE, "    private Notification buildNotification() {", "    /** Update the shown foreground service notification", """    private Notification buildNotification() {
+        return com.termux.app.codex.Background.notification(this, getTermuxSessionsSize(),
+            mShellManager.mTermuxTasks.size(), mWakeLock != null);
+    }
+
+    private void setupNotificationChannel() {
+        com.termux.app.codex.Background.channel(this);
+    }
+
+""")
+cut(SERVICE, """    /** Process {@link TERMUX_SERVICE#ACTION_SERVICE_EXECUTE} intent""", "    /** Create a TermuxTask. */")
+cut(SERVICE, "    /** Execute a shell command in a foreground {@link TermuxSession}. */", "    /**\n     * Create a {@link TermuxSession}.")
+cut(SERVICE, "    private ShellCreateMode processShellCreateMode(", "    /** If {@link TermuxActivity} has not bound to the {@link TermuxService} yet")
+cut(SERVICE, "    private void setCurrentStoredTerminalSession(", "    public synchronized boolean isTermuxSessionsEmpty()")
+src = open(f"{root}/{SERVICE}", encoding="utf-8").read()
+body = re.sub(r"^import .*$", "", src, flags=re.M)
+src = re.sub(r"^import (?:static )?[\w.]+?\.(\w+);\n",
+             lambda m: m.group(0) if re.search(r"\b%s\b" % m.group(1), body) else "", src, flags=re.M)
+open(f"{root}/{SERVICE}", "w", encoding="utf-8", newline=chr(10)).write(src)
+
+# ---------------------------------------------------------------- crashes and errors
+
+# Tenrex keeps its own crash report and shows it on the next launch (codex/Crash). It is always dark.
+patch_file(f"{APP}/app/TermuxApplication.java", [
+    ("        TermuxCrashUtils.setDefaultCrashHandler(this);", "        com.termux.app.codex.Crash.install(this);"),
+    ("import com.termux.shared.termux.crash.TermuxCrashUtils;\n", ""),
+    ("        // Set NightMode.APP_NIGHT_MODE\n        TermuxThemeUtils.setAppNightMode(properties.getNightMode());\n\n", ""),
+    ("import com.termux.shared.termux.theme.TermuxThemeUtils;\n", ""),
+    ("        TermuxAppSharedProperties properties = TermuxAppSharedProperties.init(context);", "        TermuxAppSharedProperties.init(context);"),
+])
+# These raised notifications that opened Termux's report page, with links to its issue tracker.
+for rel, name in ((f"{SHARED}/termux/plugins/TermuxPluginUtils.java", "sendPluginCommandErrorNotification"),
+                  (f"{SHARED}/termux/crash/TermuxCrashUtils.java", "sendCrashReportNotification")):
+    path = f"{root}/{rel}"
+    src = open(path, encoding="utf-8").read()
+    # The last overload does the work; the others only fill in its arguments.
+    at = src.rindex(f"public static void {name}(")
+    note = "        // Note: Do not change currentPackageContext or termuxPackageContext passed to functions or things will break\n"
+    at = src.index(note, at)
+    src = src[:at] + "        Logger.logErrorExtended(logTag, message); // Tenrex: to the log only\n        if (message != null || title == null) return;\n" + src[at + len(note):]
+    open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
+
+# ---------------------------------------------------------------- the environment
+
+# Scripts read TERMUX_VERSION as termux-app's version, which it stays; the app's own is Tenrex's.
+patch_file(f"{SHARED}/termux/shell/command/environment/TermuxAppShellEnvironment.java", [
+    ("        ShellEnvironmentUtils.putToEnvIfSet(environment, ENV_TERMUX_VERSION, PackageUtils.getVersionNameForPackage(packageInfo));",
+     """        environment.put(ENV_TERMUX_VERSION, "0.118.0");
+        environment.put("TENREX_VERSION", String.valueOf(PackageUtils.getVersionNameForPackage(packageInfo)));
+        environment.put("TERMUX_PKG_NO_MIRROR_SELECT", "1"); // pkg keeps to the chosen server instead of testing them all"""),
 ])
 
-path = f"{root}/app/src/main/java/com/termux/app/TermuxActivity.java"
+# ---------------------------------------------------------------- strings
+
+# Strings nothing refers to any more would still ship; keep the ones the code and manifest name.
+used = set()
+for d, _, files in os.walk(f"{root}/app/src/main"):
+    for f in files:
+        if f.endswith(".java"):
+            used |= set(re.findall(r"R\.string\.(\w+)", open(os.path.join(d, f), encoding="utf-8").read()))
+used |= {"application_name", "shared_user_label", "permission_run_command_label", "permission_run_command_description"}
+path = f"{root}/app/src/main/res/values/strings.xml"
 src = open(path, encoding="utf-8").read()
-
-
-# 1. The chat activity is the base class.
-sub("public final class TermuxActivity extends AppCompatActivity implements ServiceConnection {",
-    "public final class TermuxActivity extends com.termux.app.codex.CodexChatActivity implements ServiceConnection {")
-
-# 2. Wrap the terminal in the chat's shell before anything looks up its views.
-sub("""            mIsInvalidState = true;
-            return;
-        }
-
-        setMargins();
-""", """            mIsInvalidState = true;
-            return;
-        }
-
-        installChat(findViewById(R.id.activity_termux_root_relative_layout));
-
-        setMargins();
-""")
-
-# 2b. The terminal's look, once its views exist.
-sub("""        setToggleKeyboardView();
-
-        registerForContextMenu(mTerminalView);
-""", """        setToggleKeyboardView();
-
-        tenrexStyleTerminal();
-
-        registerForContextMenu(mTerminalView);
-""")
-
-# 2c. Extra keys in the app's colours (Termux re-creates the view; this runs before each reload).
-sub("""    public void setExtraKeysView(ExtraKeysView extraKeysView) {
-        mExtraKeysView = extraKeysView;
-""", """    public void setExtraKeysView(ExtraKeysView extraKeysView) {
-        mExtraKeysView = extraKeysView;
-        if (extraKeysView != null) extraKeysView.setButtonColors(0xFFECECEC, 0xFFFFFFFF, 0x00000000, 0xFF2C2C2C);
-""")
-
-# 2d. A little more room at the sides than Termux's 3dp, unless termux.properties asks for more.
-sub("int marginHorizontal = mProperties.getTerminalMarginHorizontal();",
-    "int marginHorizontal = Math.max(6, mProperties.getTerminalMarginHorizontal());")
-
-# 2e. Started from the background (launched over a locked screen, say), Android refuses
-# startService and Termux gives up on the whole activity. The chat lives here too, so stay valid
-# and bind in onResume, once the app is in front.
-sub("""            Logger.showToast(this,
-                getString(e.getMessage() != null && e.getMessage().contains("app is in background") ?
-                    R.string.error_termux_service_start_failed_bg : R.string.error_termux_service_start_failed_general),
-                true);
-            mIsInvalidState = true;
-            return;
-        }
-""", """            mTenrexServicePending = true;
-        }
-""")
-sub("""        Logger.logVerbose(LOG_TAG, "onResume");
-
-        if (mIsInvalidState) return;
-""", """        Logger.logVerbose(LOG_TAG, "onResume");
-
-        if (mIsInvalidState) return;
-
-        if (mTenrexServicePending) tenrexBindService();
-""")
-
-# 3. One bootstrap run, shared with the chat.
-sub("TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {",
-    "ensureBootstrap(() -> {")
-
-# 4. Back is handled by the chat: drawers, then terminal -> chat, then home.
-sub("""    @SuppressLint("RtlHardcoded")
-    @Override
-    public void onBackPressed() {
-        if (getDrawer().isDrawerOpen(Gravity.LEFT)) {
-            getDrawer().closeDrawers();
-        } else {
-            finishActivityIfNotFinishing();
-        }
-    }
-""", "")
-
-# 5. With no terminal sessions left, return to the chat instead of closing the app.
-sub("""    public void finishActivityIfNotFinishing() {
-        // prevent duplicate calls to finish() if called from multiple places
-""", """    public void finishActivityIfNotFinishing() {
-        // Tenrex: the chat lives here too. With the last session gone (and the service not
-        // stopping), show the chat; the terminal tab starts a new session when it is opened.
-        if (mTermuxService != null && !mTermuxService.wantsToStop()
-                && mTermuxService.isTermuxSessionsEmpty() && !isFinishing()) {
-            showChatTab();
-            return;
-        }
-        // prevent duplicate calls to finish() if called from multiple places
-""")
-
-# 6. Session titles feed the shared header.
-sub("""    public void termuxSessionListNotifyUpdated() {
-        mTermuxSessionListViewController.notifyDataSetChanged();
-""", """    public void termuxSessionListNotifyUpdated() {
-        if (mTermuxSessionListViewController != null) mTermuxSessionListViewController.notifyDataSetChanged();
-        refreshTerminalHeader();
-""")
-
-# 7. The hooks.
-HOOKS = r'''
-    // ------------------------------------------------------------------ Tenrex chat hooks
-
-    private boolean mTenrexBootstrapRunning, mTenrexBootstrapDone;
-    private final java.util.ArrayList<Runnable> mTenrexBootstrapWaiters = new java.util.ArrayList<>();
-
-    /** The installer runs once; the chat and the first terminal session both wait for it. */
-    @Override
-    protected void ensureBootstrap(Runnable done) {
-        if (mTenrexBootstrapDone) { done.run(); return; }
-        mTenrexBootstrapWaiters.add(done);
-        if (mTenrexBootstrapRunning) return;
-        mTenrexBootstrapRunning = true;
-        TermuxInstaller.setupBootstrapIfNeeded(TermuxActivity.this, () -> {
-            mTenrexBootstrapRunning = false;
-            mTenrexBootstrapDone = true;
-            java.util.ArrayList<Runnable> waiters = new java.util.ArrayList<>(mTenrexBootstrapWaiters);
-            mTenrexBootstrapWaiters.clear();
-            for (Runnable r : waiters) r.run();
-        });
-    }
-
-    @Override
-    protected void startBackgroundService() {
-        startService(new Intent(this, TermuxService.class));
-    }
-
-    @Override
-    protected String terminalTitle() {
-        TerminalSession s = getCurrentSession();
-        if (s == null) return "Terminal";
-        if (s.mSessionName != null && !s.mSessionName.isEmpty()) return s.mSessionName;
-        int i = mTermuxService == null ? -1 : mTermuxService.getIndexOfSession(s);
-        return "Terminal " + (i < 0 ? 1 : i + 1);
-    }
-
-    @Override
-    protected String terminalSubtitle() {
-        if (mTermuxService == null) return "Starting";
-        int n = mTermuxService.getTermuxSessionsSize();
-        TerminalSession s = getCurrentSession();
-        if (s == null || n == 0) return "No session. Tap + to start one.";
-        int i = mTermuxService.getIndexOfSession(s);
-        String where = "session " + (i + 1) + " of " + n;
-        String t = s.getTitle();
-        return t == null || t.isEmpty() ? where : where + "  ·  " + t;
-    }
-
-    private boolean mTenrexServicePending;
-
-    /** The service start onCreate could not make from the background. */
-    private void tenrexBindService() {
-        try {
-            Intent serviceIntent = new Intent(this, TermuxService.class);
-            startService(serviceIntent);
-            if (bindService(serviceIntent, this, 0)) mTenrexServicePending = false;
-        } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "TermuxActivity: TermuxService still not started", e);
-        }
-    }
-
-    private boolean mTenrexRedirecting;
-
-    /** Colours around the terminal, and Termux's own drawer replaced by the chat's. */
-    private void tenrexStyleTerminal() {
-        androidx.viewpager.widget.ViewPager keys = getTerminalToolbarViewPager();
-        if (keys != null) keys.setBackgroundColor(0xFF181818);
-        View left = findViewById(R.id.left_drawer);
-        if (left != null) left.setVisibility(View.INVISIBLE);
-        final DrawerLayout termuxDrawer = getDrawer();
-        if (termuxDrawer == null) return;
-        termuxDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-        termuxDrawer.setScrimColor(0);
-        // Ctrl+Alt+Right, the DRAWER extra key and copy mode still reach Termux's drawer; the
-        // moment it moves, close it and open ours.
-        termuxDrawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
-            @Override
-            public void onDrawerSlide(View drawerView, float offset) {
-                if (offset <= 0 || mTenrexRedirecting) return;
-                mTenrexRedirecting = true;
-                termuxDrawer.post(() -> {
-                    termuxDrawer.closeDrawer(Gravity.LEFT, false);
-                    termuxDrawer.setDrawerLockMode(DrawerLayout.LOCK_MODE_LOCKED_CLOSED);
-                    mTenrexRedirecting = false;
-                    openAppDrawer();
-                });
-            }
-        });
-    }
-
-    private TerminalSession tenrexSession(int i) {
-        if (mTermuxService == null || mTermuxService.getTermuxSession(i) == null) return null;
-        return mTermuxService.getTermuxSession(i).getTerminalSession();
-    }
-
-    @Override
-    protected int terminalSessionCount() {
-        return mTermuxService == null ? 0 : mTermuxService.getTermuxSessionsSize();
-    }
-
-    @Override
-    protected int terminalCurrentSession() {
-        TerminalSession s = getCurrentSession();
-        return s == null || mTermuxService == null ? -1 : mTermuxService.getIndexOfSession(s);
-    }
-
-    @Override
-    protected String terminalSessionLabel(int i) {
-        TerminalSession s = tenrexSession(i);
-        if (s != null && s.mSessionName != null && !s.mSessionName.isEmpty()) return s.mSessionName;
-        return "Terminal " + (i + 1);
-    }
-
-    @Override
-    protected String terminalSessionDetail(int i) {
-        TerminalSession s = tenrexSession(i);
-        if (s == null) return null;
-        if (!s.isRunning()) return "finished";
-        return s.getTitle();
-    }
-
-    @Override
-    protected void switchTerminalSession(int i) {
-        TerminalSession s = tenrexSession(i);
-        if (s != null) mTermuxTerminalSessionActivityClient.setCurrentSession(s);
-    }
-
-    /** Kills what runs in it, waits for the exit, then removes it (Termux keeps exited sessions). */
-    @Override
-    protected void closeTerminalSession(int i) {
-        final TerminalSession s = tenrexSession(i);
-        if (s == null) return;
-        s.finishIfRunning();
-        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        final int[] tries = {0};
-        h.post(new Runnable() {
-            @Override
-            public void run() {
-                if (s.isRunning() && tries[0]++ < 30) { h.postDelayed(this, 100); return; }
-                if (mTermuxService != null && mTermuxService.getIndexOfSession(s) >= 0)
-                    mTermuxTerminalSessionActivityClient.removeFinishedSession(s);
-                termuxSessionListNotifyUpdated();
-            }
-        });
-    }
-
-    @Override
-    protected void renameTerminalSession(int i, String name) {
-        TerminalSession s = tenrexSession(i);
-        if (s == null) return;
-        s.mSessionName = name == null || name.isEmpty() ? null : name;
-        if (mTermuxService != null && mTermuxService.getTermuxSessionForTerminalSession(s) != null)
-            mTermuxService.getTermuxSessionForTerminalSession(s).getExecutionCommand().shellName = s.mSessionName;
-        termuxSessionListNotifyUpdated();
-    }
-
-    @Override
-    protected void openTerminalSettings() {
-        ActivityUtils.startActivity(this, new Intent(this, SettingsActivity.class));
-    }
-
-    @Override
-    protected boolean terminalExtraKeysShown() { return mPreferences.shouldShowTerminalToolbar(); }
-
-    @Override
-    protected void setTerminalExtraKeysShown(boolean shown) {
-        mPreferences.setShowTerminalToolbar(shown);
-        androidx.viewpager.widget.ViewPager keys = getTerminalToolbarViewPager();
-        if (keys != null) keys.setVisibility(shown ? View.VISIBLE : View.GONE);
-    }
-
-    @Override
-    protected void newTerminalSession() {
-        if (mTermuxService == null) return;
-        ensureBootstrap(() -> {
-            if (mTermuxService == null) return;
-            try { mTermuxTerminalSessionActivityClient.addNewSession(false, null); }
-            catch (WindowManager.BadTokenException ignored) {}
-        });
-    }
-
-    @Override
-    protected void onTerminalTabShown(boolean shown) {
-        if (mTerminalView == null) return;
-        if (shown) {
-            if (mTermuxService != null && mTermuxService.isTermuxSessionsEmpty()) newTerminalSession();
-            // Termux's focus listener shows the keyboard.
-            mTerminalView.requestFocus();
-        } else {
-            mTerminalView.clearFocus();
-        }
-    }
-
-    public void finishActivityIfNotFinishing() {'''
-
-sub("\n    public void finishActivityIfNotFinishing() {", HOOKS)
-
+src = re.sub(r'[ \t]*<string name="(\w+)".*?</string>\n', lambda m: m.group(0) if m.group(1) in used else "", src, flags=re.S)
+src = re.sub(r"[ \t]*<!--(?:(?!-->).)*-->\n", "", src, flags=re.S)
+src = re.sub(r"\n{3,}", "\n\n", src)
 open(path, "w", encoding="utf-8", newline=chr(10)).write(src)
-print("patch-termux: TermuxActivity and the terminal's look patched")
+
+# ---------------------------------------------------------------- the build
+
+# The Linux side is built for Android 7, whatever termux-app's own floor is.
+patch_file("gradle.properties", [("minSdkVersion=21", "minSdkVersion=24")])
+GRADLE = "app/build.gradle"
+patch_file(GRADLE, [
+    ('        implementation "androidx.preference:preference:1.2.1"\n', ""),
+    ('        implementation "androidx.viewpager:viewpager:1.0.0"\n', ""),
+    ("""        externalNativeBuild {
+            ndkBuild {
+                cFlags "-std=c11", "-Wall", "-Wextra", "-Werror", "-Os", "-fno-stack-protector", "-Wl,--gc-sections"
+            }
+        }
+
+""", ""),
+    ("""    externalNativeBuild {
+        ndkBuild {
+            path "src/main/cpp/Android.mk"
+        }
+    }
+
+""", ""),
+    # The Linux side is an asset (codex/Setup reads it as a stream), so nothing is downloaded or
+    # linked in at build time.
+    ("""afterEvaluate {
+    android.applicationVariants.all { variant ->
+        variant.javaCompileProvider.get().dependsOn(downloadBootstraps)
+    }
+}
+""", """android { androidResources { noCompress "zip" } }
+"""),
+])
+cut(GRADLE, "def downloadBootstrap(", "android { androidResources")
+print("patch-termux: stripped and hooked")
