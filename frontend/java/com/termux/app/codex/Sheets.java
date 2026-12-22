@@ -37,6 +37,7 @@ final class Sheets {
             w.setGravity(Gravity.BOTTOM);
             w.setDimAmount(0.55f);
             w.setWindowAnimations(android.R.style.Animation_InputMethod);
+            Ui.underBars(w);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
         return d;

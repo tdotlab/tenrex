@@ -5,9 +5,11 @@ import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -28,6 +30,25 @@ final class Ui {
     static final int RIPPLE = 0x33FFFFFF;
 
     static final Typeface MONO = Typeface.MONOSPACE;
+
+    /** Lays a window out behind the system's bars. What must not be under them is moved in by an
+     *  insets listener on its content. */
+    static void underBars(android.view.Window w) {
+        w.addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        if (Build.VERSION.SDK_INT >= 28) {
+            // Or a phone with a camera hole keeps the window below it.
+            WindowManager.LayoutParams lp = w.getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            w.setAttributes(lp);
+        }
+        w.setStatusBarColor(0);
+        w.setNavigationBarColor(0);
+        if (Build.VERSION.SDK_INT >= 29) w.setNavigationBarContrastEnforced(false);
+        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        // Android 11 leaves a dialog the margin its theme's own background had.
+        w.getDecorView().setPadding(0, 0, 0, 0);
+    }
 
     static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, c.getResources().getDisplayMetrics()));
@@ -116,6 +137,38 @@ final class Ui {
         if (s < 60) return s + "s";
         return (s / 60) + "m " + (s % 60) + "s";
     }
+
+    private static final java.util.regex.Pattern SHELL = java.util.regex.Pattern.compile("^\\S*/(?:ba|da|z)?sh -l?c (?=\\S)");
+
+    /** A command as it was meant: Codex reports the shell it went through, with the whole quoted
+     *  after it ("/data/.../bash -lc 'ls -la'"), which on a phone is all there is room for. */
+    static String command(String s) {
+        if (s == null) return null;
+        java.util.regex.Matcher m = SHELL.matcher(s);
+        if (!m.find()) return s;
+        StringBuilder out = new StringBuilder();
+        char in = 0;
+        for (int i = m.end(); i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (in == '\'') {
+                if (c == '\'') in = 0; else out.append(c);
+            } else if (c == '\\' && i + 1 < s.length() && (in == 0 || "\\\"$`".indexOf(s.charAt(i + 1)) >= 0)) {
+                out.append(s.charAt(++i));
+            } else if (in == '"') {
+                if (c == '"') in = 0; else out.append(c);
+            } else if (c == '\'' || c == '"') {
+                in = c;
+            } else if (Character.isWhitespace(c)) {
+                return s; // more than the one word: not what we thought it was
+            } else {
+                out.append(c);
+            }
+        }
+        return in == 0 && out.length() > 0 ? out.toString() : s;
+    }
+
+    /** A thought's or a message's line as plain text, for places that draw no markdown. */
+    static String plain(String s) { return s.replaceAll("^\\s*[-*] ", "").replace("*", "").replace("`", "").trim(); }
 
     static String shortPath(String path) {
         if (path == null) return "";

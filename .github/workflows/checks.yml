@@ -1,0 +1,22 @@
+# The quick checks: the front end against a fake app-server (frontend/test) and the build
+# scripts (tests/). About three minutes, no artifacts. The APK itself is apk.yml.
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell scripts
+        run: |
+          shellcheck -S error ./*.sh ci/*.sh code-mode/*.sh frontend/prefix/libexec/cdxlab/*.sh
+      - name: Build scripts
+        run: python3 -m unittest discover tests
+      - name: Front end
+        run: JAVA_HOME=$JAVA_HOME_21_X64 gradle -p frontend/test --console=plain test

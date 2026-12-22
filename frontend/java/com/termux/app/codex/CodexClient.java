@@ -13,8 +13,10 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -57,8 +59,34 @@ public final class CodexClient {
     private State mState = State.STOPPED;
     private String mStateDetail = "";
     private JSONObject mInitializeResult;
+    /** Chats with a turn running, and questions for the user (request id to chat), whether or not a
+     *  screen is there to see them: the notification counts these. */
+    private final Set<String> mWorking = new HashSet<>();
+    private final Map<String, String> mAsking = new HashMap<>();
 
     private CodexClient() {}
+
+    int working() { return mWorking.size(); }
+    int asking() { return mAsking.size(); }
+
+    private void track(String method, JSONObject p) {
+        String chat = p.optString("threadId");
+        switch (method) {
+            case "turn/started": mWorking.add(chat); break;
+            case "turn/completed":
+            case "thread/closed":
+                mWorking.remove(chat);
+                mAsking.values().remove(chat);
+                break;
+            case "serverRequest/resolved": mAsking.remove(String.valueOf(p.opt("requestId"))); break;
+            default: return;
+        }
+        Status.changed();
+    }
+
+    private void answered(Object id) {
+        if (mAsking.remove(String.valueOf(id)) != null) Status.changed();
+    }
 
     public State getState() { return mState; }
     public String getStateDetail() { return mStateDetail; }
@@ -105,7 +133,12 @@ public final class CodexClient {
                 .put("experimentalApi", true).put("requestAttestation", false));
         } catch (JSONException ignored) {}
         request("initialize", params, (result, error) -> {
+            if (proc != mProcess) return; // it died first; its exit is reported on its own
             if (error != null) {
+                // It is still running, but no use: end it, or a restart would leave two.
+                mProcess = null;
+                mStdin = null;
+                proc.destroy();
                 setState(State.EXITED, "Codex refused to start: " + error.optString("message"));
                 return;
             }
@@ -115,8 +148,10 @@ public final class CodexClient {
         });
     }
 
-    public void stop() {
+    /** The process that was told to stop, or null if there was none. */
+    public Process stop() {
         if (mProcess != null) mProcess.destroy();
+        return mProcess;
     }
 
     private void readStdout(Process proc) {
@@ -145,13 +180,17 @@ public final class CodexClient {
         log("codex exited " + exit);
         mMain.post(() -> {
             if (proc != mProcess) return;
-            for (Callback cb : new ArrayList<>(mPending.values())) {
-                cb.onResult(null, errorObject("Codex stopped"));
-            }
+            // Everything about the old process goes before anyone hears of it: a callback or a
+            // listener may start a new one, whose requests and pipe must survive this.
+            List<Callback> waiting = new ArrayList<>(mPending.values());
             mPending.clear();
             mProcess = null;
             mStdin = null; // later requests fail at once instead of writing into a dead pipe
-            setState(State.EXITED, "Codex stopped (exit " + exit + ")");
+            mState = State.EXITED;
+            mWorking.clear();
+            mAsking.clear();
+            for (Callback cb : waiting) cb.onResult(null, errorObject("Codex stopped"));
+            if (mProcess == null) setState(State.EXITED, "Codex stopped (exit " + exit + ")");
         });
     }
 
@@ -175,9 +214,16 @@ public final class CodexClient {
         if (params == null) params = new JSONObject();
         if (hasId) {
             Object id = msg.opt("id");
+            if (ServerRequests.asksUser(method)) {
+                mAsking.put(String.valueOf(id), params.optString("threadId"));
+                Status.changed();
+            }
             for (Listener l : new ArrayList<>(mListeners)) l.onServerRequest(id, method, params);
-            if (mListeners.isEmpty()) respondError(id, "No client is open");
+            // With the screen closed a question for the user waits: the server sends it again
+            // when the chat is opened.
+            if (mListeners.isEmpty() && !ServerRequests.asksUser(method)) respondError(id, "No client is open");
         } else {
+            track(method, params);
             for (Listener l : new ArrayList<>(mListeners)) l.onNotification(method, params);
         }
     }
@@ -206,12 +252,14 @@ public final class CodexClient {
     }
 
     public void respond(Object id, JSONObject result) {
+        answered(id);
         JSONObject msg = new JSONObject();
         try { msg.put("id", id).put("result", result == null ? new JSONObject() : result); } catch (JSONException ignored) {}
         send(msg, null);
     }
 
     public void respondError(Object id, String message) {
+        answered(id);
         JSONObject msg = new JSONObject();
         try { msg.put("id", id).put("error", new JSONObject().put("code", -32000).put("message", message)); } catch (JSONException ignored) {}
         send(msg, null);
@@ -238,6 +286,7 @@ public final class CodexClient {
     private void setState(State s, String detail) {
         mState = s;
         mStateDetail = detail;
+        Status.changed();
         for (Listener l : new ArrayList<>(mListeners)) l.onStateChanged(s, detail);
     }
 

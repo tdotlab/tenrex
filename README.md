@@ -1,13 +1,13 @@
 # Tenrex
 
-An Android app: [Termux](https://github.com/termux/termux-app) renamed to `com.tenrex`
-(ten characters, the same length as `com.termux`, so prebuilt binaries can be byte-patched),
-with a native chat front end for the [Codex](https://github.com/openai/codex) CLI and Codex
-itself inside. One activity, two tabs: Chat and Terminal, sharing one set of files and
-packages. Also holds the build files and notes for unreleased 32-bit (armv7) Codex work.
+An Android app: a native chat for the [Codex](https://github.com/openai/codex) CLI and a full
+terminal, with Codex and a small Linux userland inside. Two tabs, Chat and Terminal, sharing one set
+of files and packages. The terminal, the packages and the way programs run come from
+[Termux](https://github.com/termux/termux-app), renamed to `com.tenrex` (ten characters, the same
+length as `com.termux`, so prebuilt binaries can be byte-patched). Also holds the build files and notes for unreleased 32-bit (armv7) Codex work.
 
-Licensed GPLv3 (see `LICENSE`); the front end is Termux-derived. Status: 0.7.5, built by
-CI, not yet run on a phone. APKs and bootstraps are never committed.
+Licensed GPLv3 (see `LICENSE`); the front end is Termux-derived. Status: 0.8.0, built by
+CI and walked through on emulators, not yet run on a phone. APKs and bootstraps are never committed.
 
 ## Read next
 
@@ -26,8 +26,8 @@ CI, not yet run on a phone. APKs and bootstraps are never committed.
 
 ## Quick facts
 
-Termux base: `termux-app` pinned at `8629e632` (0.118.0). Version names look like
-`0.118.0+lab.<LAB_VERSION>`; the code is `1180000 + major*10000 + minor*100 + patch`.
+Termux base: `termux-app` pinned at `8629e632` (0.118.0). The version name is
+`LAB_VERSION`; the code is `1180000 + major*10000 + minor*100 + patch`.
 Both architectures are built: `arm` (armv7, `armeabi-v7a`) and `aarch64` (`arm64-v8a`).
 The heavy inputs (bootstrap zips, armv7 Codex) come from prereleases of the public
 `tdotlab/codex-logged-in-armv7`; this repo assembles the APK in about a minute of CI

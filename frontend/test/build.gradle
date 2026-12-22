@@ -1,0 +1,62 @@
+// Compiles frontend/java on its own and runs it under Robolectric against a fake app-server.
+// Needs only a JDK (21), Gradle and python3, no Android SDK:
+//   gradle -p frontend/test test
+// src/main holds small stand-ins for the two Termux classes and the few androidx ones the front
+// end uses. The APK build is what compiles it against the real ones.
+import org.gradle.api.artifacts.transform.*
+
+plugins { id "java" }
+
+repositories {
+    mavenCentral()
+    google { content { includeGroupByRegex "androidx\\..*" } } // for Robolectric
+}
+
+// Some of these come as Android archives: take the classes out.
+abstract class AarClasses implements TransformAction<TransformParameters.None> {
+    @InputArtifact abstract Provider<FileSystemLocation> getInput()
+    void transform(TransformOutputs outputs) {
+        def aar = input.get().asFile
+        def jar = outputs.file(aar.name.replace(".aar", ".jar"))
+        new java.util.zip.ZipFile(aar).withCloseable { z ->
+            jar.bytes = z.getInputStream(z.getEntry("classes.jar")).bytes
+        }
+    }
+}
+
+def kind = Attribute.of("artifactType", String)
+["compile", "runtime", "testCompile", "testRuntime"].each {
+    configurations["${it}Classpath"].attributes { attribute(kind, "jar") }
+}
+
+dependencies {
+    registerTransform(AarClasses) {
+        from.attribute(kind, "aar")
+        to.attribute(kind, "jar")
+    }
+    for (m in ["core", "ext-strikethrough", "linkify"]) implementation "io.noties.markwon:$m:4.6.2@aar"
+    implementation "com.atlassian.commonmark:commonmark:0.13.0"
+    implementation "com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0"
+    compileOnly "org.robolectric:android-all:14-robolectric-10818077"
+    testImplementation "org.robolectric:android-all:14-robolectric-10818077"
+    testImplementation "junit:junit:4.13.2"
+    testImplementation("org.robolectric:robolectric:4.16") {
+        exclude module: "nativeruntime-dist-compat" // large, and robolectric.properties does without
+    }
+}
+
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+
+sourceSets.main.java.srcDirs = ["src/main/java", findProperty("frontendJava") ?: "../java"]
+// The half that needs Termux's own classes. TestActivity brings a stand-in for the Terminal tab.
+sourceSets.main.java.exclude "com/termux/app/TermuxActivity.java", "com/termux/app/terminal/**",
+    *["Background", "Terminals", "TerminalPage", "TenrexActivity"].collect { "com/termux/app/codex/${it}.java".toString() }
+tasks.withType(JavaCompile).configureEach { options.encoding = "UTF-8" }
+
+test {
+    jvmArgs "--add-opens=java.base/java.io=ALL-UNNAMED" // Robolectric's AssetFileDescriptor
+    testLogging {
+        events "passed", "failed", "skipped"
+        exceptionFormat "full"
+    }
+}

@@ -1,0 +1,75 @@
+# Goes through the app on emulators (checks/walk.py): a new install and an update from the last
+# version on Android 15, and what a 32-bit phone gets on Android 11. Codex is the real one, its
+# model is a stand-in. Keeps nothing; the pictures are printed into the log as small JPEGs in
+# base64, and checks/shots.py turns a log back into files.
+name: Walk
+on:
+  workflow_dispatch:
+  push:
+    branches-ignore: [main]
+    paths:
+      - frontend/**
+      - '!frontend/test/**'
+      - checks/**
+      - build-app.sh
+      - .github/workflows/walk.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: walk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  walk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: new install, arch: x86_64, abi: x86_64, api: 35, what: fresh, terminal: 1, slow: 1}
+          - {name: update, arch: x86_64, abi: x86_64, api: 35, what: update, terminal: 1, slow: 1}
+          # The emulator's translator can't let ARM native code start a program, which is how a
+          # terminal opens. So one walk is the app as a phone gets it, without the terminal, and
+          # one has that small library in Intel and everything else in ARM.
+          - {name: 32-bit, arch: arm, abi: armeabi-v7a, api: 30, what: fresh, terminal: 0, slow: 4}
+          - {name: 32-bit terminal, arch: arm, abi: x86, api: 30, what: fresh, terminal: 1, slow: 4}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4 # Maven Central turns runners away when they ask for everything each time
+        with:
+          path: ~/.gradle/caches/modules-2
+          key: gradle-8629e63
+      - name: Tools
+        run: bash checks/tools.sh
+      - name: Build
+        run: |
+          ABI=${{ matrix.abi }} bash checks/build.sh ${{ matrix.arch }} new.apk
+          unzip -l new.apk | grep -E ' (lib/|assets/(bootstrap|sizes|cdxlab/prefix/bin))'
+          if [ ${{ matrix.what }} = update ]; then
+            git fetch -q --depth 1 origin 218a0af435e9952b3af063c21d63293c850fad6b
+            git worktree add old FETCH_HEAD
+            SRC=$PWD/old bash checks/build.sh ${{ matrix.arch }} old.apk
+          fi
+      - name: Emulator
+        run: bash checks/emulator.sh ${{ matrix.api }} ${{ matrix.arch == 'x86_64' && 'linux' || '' }}
+      - name: ARM programs, small screen
+        if: matrix.arch == 'arm'
+        run: bash checks/arm-emulator.sh
+      - name: Walk
+        run: |
+          python3 checks/model.py model.log &
+          sleep 1
+          old=; [ ${{ matrix.what }} = update ] && old=old.apk
+          TERMINAL=${{ matrix.terminal }} SLOW=${{ matrix.slow }} SHOTS=shots \
+            timeout 2400 python3 -u checks/walk.py ${{ matrix.what }} $old new.apk
+      - name: Pictures
+        if: always()
+        run: |
+          wc model.log || true
+          adb logcat -d 2>/dev/null | grep -iE ' [EF] .*(tenrex|AndroidRuntime|linker|qemu)' | cut -c1-300 | tail -60 || true
+          pip install -q --break-system-packages pillow
+          python3 checks/shots.py pack shots

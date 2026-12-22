@@ -56,7 +56,7 @@ final class Transcript {
         mLayout = new LinearLayoutManager(mActivity);
         mLayout.setStackFromEnd(true);
         mList.setLayoutManager(mLayout);
-        mAdapter = new ChatAdapter(mActivity, mItems, actions, this::toggle);
+        mAdapter = new ChatAdapter(mActivity, mItems, actions, this::toggle, mActivity::showThinking);
         mList.setAdapter(mAdapter);
         RecyclerView.ItemAnimator anim = mList.getItemAnimator();
         if (anim instanceof SimpleItemAnimator) ((SimpleItemAnimator) anim).setSupportsChangeAnimations(false);
@@ -132,7 +132,7 @@ final class Transcript {
             }
             case "commandExecution": {
                 c = ensure(ChatItem.COMMAND, id);
-                c.title = str(it, "command");
+                c.title = Ui.command(str(it, "command"));
                 c.text.setLength(0);
                 c.text.append(commandLabel(it.optJSONArray("commandActions")));
                 c.status = it.optString("status", phase == 1 ? "inProgress" : "completed");
@@ -360,10 +360,10 @@ final class Transcript {
     private void attach(ChatItem g, ChatItem c) {
         c.group = g;
         g.children.add(c);
-        if (g.expanded) {
+        if (shows(g, c)) {
             int i = mItems.indexOf(g);
             if (i >= 0) {
-                int at = i + g.children.size();
+                int at = i + 1 + rowsUnder(i);
                 mItems.add(at, c);
                 if (!mBulk) mAdapter.notifyItemInserted(at);
             }
@@ -384,26 +384,50 @@ final class Transcript {
         dirty(g);
     }
 
-    /** Opens or closes a group: its rows go in under it, or come out. */
-    void toggle(ChatItem g) {
-        int i = mItems.indexOf(g);
-        if (i < 0) return;
-        if (g.expanded) {
-            int n = 0;
-            while (i + 1 + n < mItems.size() && mItems.get(i + 1 + n).group == g) n++;
-            for (int k = 0; k < n; k++) mItems.remove(i + 1);
-            g.expanded = false;
-            mAdapter.notifyItemChanged(i);
-            if (n > 0) mAdapter.notifyItemRangeRemoved(i + 1, n);
-        } else {
-            mItems.addAll(i + 1, g.children);
-            g.expanded = true;
-            mAdapter.notifyItemChanged(i);
-            if (!g.children.isEmpty()) mAdapter.notifyItemRangeInserted(i + 1, g.children.size());
-        }
-        mActivity.updateEmpty();
+    /** Whether a group's row is on screen: all of them in an open group, and the thinking in a closed
+     *  one too with "Always show thinking". */
+    private boolean shows(ChatItem g, ChatItem c) {
+        return g.expanded || c.kind == ChatItem.REASONING && mActivity.showThinking();
     }
 
+    /** How many of its rows are showing under the group at i. */
+    private int rowsUnder(int i) {
+        ChatItem g = mItems.get(i);
+        int n = 0;
+        while (i + 1 + n < mItems.size() && mItems.get(i + 1 + n).group == g) n++;
+        return n;
+    }
+
+    /** Puts under a group the rows that belong there now. */
+    private void relist(ChatItem g) {
+        int i = mItems.indexOf(g);
+        if (i < 0) return;
+        int n = rowsUnder(i);
+        mItems.subList(i + 1, i + 1 + n).clear();
+        if (n > 0) mAdapter.notifyItemRangeRemoved(i + 1, n);
+        List<ChatItem> show = new ArrayList<>();
+        for (ChatItem c : g.children) if (shows(g, c)) show.add(c);
+        mItems.addAll(i + 1, show);
+        if (!show.isEmpty()) mAdapter.notifyItemRangeInserted(i + 1, show.size());
+        mAdapter.notifyItemChanged(i);
+    }
+
+    /** "Always show thinking" was switched. */
+    void thinkingChanged() {
+        for (ChatItem c : new ArrayList<>(mItems)) if (c.kind == ChatItem.GROUP) relist(c);
+    }
+
+    /** Opens or closes a group. */
+    void toggle(ChatItem g) {
+        int i = mItems.indexOf(g);
+        View head = i < 0 ? null : mLayout.findViewByPosition(i);
+        int top = head == null ? 0 : head.getTop() - mList.getPaddingTop();
+        g.expanded = !g.expanded;
+        relist(g);
+        // The line that was tapped stays under the finger; the list grows downwards from it.
+        if (head != null) mLayout.scrollToPositionWithOffset(i, top);
+        mActivity.updateEmpty();
+    }
     /** Every row, those inside closed groups too, in order. */
     List<ChatItem> all() {
         List<ChatItem> out = new ArrayList<>(mItems.size());

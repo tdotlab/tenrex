@@ -14,8 +14,25 @@ final class ServerRequests implements ChatAdapter.Actions {
 
     ServerRequests(CodexChatActivity activity) { mActivity = activity; }
 
+    /** Whether a request is for the user, so that it can wait for them. */
+    static boolean asksUser(String method) {
+        switch (method) {
+            case "item/commandExecution/requestApproval":
+            case "item/fileChange/requestApproval":
+            case "item/permissions/requestApproval":
+            case "item/tool/requestUserInput":
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /** A request for the open chat: shown as a card, or answered right away. */
     void show(Object id, String method, JSONObject p) {
+        // Opening a chat sends its open questions again; the card may still be there.
+        for (ChatItem c : mActivity.mTranscript.all()) {
+            if (c.requestId != null && !c.resolved && String.valueOf(c.requestId).equals(String.valueOf(id))) return;
+        }
         switch (method) {
             case "item/commandExecution/requestApproval": {
                 ChatItem c = request(ChatItem.APPROVAL, id, method, p);
@@ -25,7 +42,7 @@ final class ServerRequests implements ChatAdapter.Actions {
                     c.text.append(net.optString("host"));
                 } else {
                     c.title = "Run this command?";
-                    String cmd = str(p, "command");
+                    String cmd = Ui.command(str(p, "command"));
                     if (cmd != null) c.text.append(cmd);
                 }
                 String reason = str(p, "reason");

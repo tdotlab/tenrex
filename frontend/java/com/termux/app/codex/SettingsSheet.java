@@ -3,6 +3,7 @@ package com.termux.app.codex;
 import android.app.Dialog;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -64,15 +65,28 @@ final class SettingsSheet {
                 mActivity.refreshChips();
                 render[0].run();
             });
-            sheetSection(list, "TERMINAL");
-            boolean keys = mActivity.terminalExtraKeysShown();
-            settingRow(list, "Extra keys", "The ESC, CTRL, arrows row above the keyboard", keys ? "on" : "off", v -> {
-                mActivity.setTerminalExtraKeysShown(!mActivity.terminalExtraKeysShown());
+            boolean thinking = mActivity.showThinking();
+            settingRow(list, "Always show thinking", "Codex's thoughts stay in the chat when its work folds away", thinking ? "on" : "off", v -> {
+                mPrefs.edit().putBoolean("showThinking", !mActivity.showThinking()).apply();
+                mActivity.mTranscript.thinkingChanged();
                 render[0].run();
             });
-            settingRow(list, "Terminal settings", "Font, bell, keyboard and other terminal options", "›", v -> {
+            sheetSection(list, "TERMINAL");
+            final TerminalTab term = mActivity.mTerminal;
+            textSizeRow(list, term);
+            boolean keys = term.keysShown();
+            settingRow(list, "Extra keys", "The ESC, CTRL, arrows row above the keyboard", keys ? "on" : "off", v -> {
+                term.showKeys(!term.keysShown());
+                render[0].run();
+            });
+            boolean lit = term.screenOn();
+            settingRow(list, "Keep the screen on", "While the terminal is showing", lit ? "on" : "off", v -> {
+                term.setScreenOn(!term.screenOn());
+                render[0].run();
+            });
+            settingRow(list, "Phone storage", "Downloads, pictures and the rest as folders in ~/storage, for Codex too", "›", v -> {
                 d.dismiss();
-                mActivity.openTerminalSettings();
+                term.storage();
             });
             sheetSection(list, "SSH");
             sshRow(list, render[0]);
@@ -91,12 +105,14 @@ final class SettingsSheet {
 
     static final int SSH_PORT = 8023; // also in etc/ssh/sshd_config.d/cdxlab.conf
 
-    /** The running sshd's pid from its pid file, or 0. */
-    private static int sshdPid() {
+    /** The running sshd's pid from its pid file, or 0. Android kills sshd without a word, and its
+     *  pid can go to another of our processes: Codex, say, which the switch would then stop. */
+    static int sshdPid() {
         String t = CodexOverlay.readText(new File(CodexOverlay.prefix() + "/var/run/sshd.pid"));
         try {
             int pid = Integer.parseInt(t.trim());
-            return new File("/proc/" + pid).exists() ? pid : 0;
+            String name = CodexOverlay.readText(new File("/proc/" + pid + "/comm"));
+            return "sshd".equals(name) ? pid : 0;
         } catch (Exception e) {
             return 0;
         }
@@ -104,7 +120,9 @@ final class SettingsSheet {
 
     private void sshRow(LinearLayout list, Runnable render) {
         if (!new File(CodexOverlay.sshdPath()).canExecute()) {
-            settingRow(list, "SSH server", "Being installed; open Settings again in a minute", "…", null);
+            boolean coming = CodexOverlay.packages().length > 0;
+            settingRow(list, "SSH server", coming ? "Being installed; open Settings again in a minute"
+                : "Not installed. In the terminal: pkg upgrade, then pkg install openssh", coming ? "…" : "off", null);
             return;
         }
         final int pid = sshdPid();
@@ -134,6 +152,7 @@ final class SettingsSheet {
                 }
                 // sshd writes its pid file after it forks; give it a moment either way.
                 try { Thread.sleep(400); } catch (InterruptedException ignored) {}
+                Status.changed();
                 mActivity.mMain.post(render);
             }, "cdxlab-sshd").start();
         });
@@ -166,6 +185,35 @@ final class SettingsSheet {
             }
         } catch (Exception ignored) {}
         return "<phone-ip>";
+    }
+
+    /** The terminal's text size, with a button each way. */
+    private void textSizeRow(LinearLayout list, final TerminalTab term) {
+        LinearLayout row = Ui.row(mActivity);
+        row.setPadding(dp(20), dp(8), dp(20), dp(8));
+        LinearLayout col = Ui.column(mActivity);
+        TextView t = Ui.text(mActivity, 15, Ui.TEXT);
+        t.setText("Text size");
+        final TextView h = Ui.text(mActivity, 12, Ui.MUTED);
+        h.setText(term.textSize() + " · pinching the terminal does the same");
+        col.addView(t);
+        col.addView(h);
+        Ui.margins(h, 0, dp(3), 0, 0);
+        row.addView(col, Ui.weight());
+        for (final boolean larger : new boolean[]{false, true}) {
+            TextView b = Ui.text(mActivity, 18, Ui.TEXT);
+            b.setText(larger ? "+" : "−");
+            b.setGravity(Gravity.CENTER);
+            b.setContentDescription(larger ? "Larger text" : "Smaller text");
+            b.setBackground(Ui.ripple(mActivity, Ui.SURFACE2, 12, 0));
+            b.setOnClickListener(v -> {
+                term.stepText(larger);
+                h.setText(term.textSize() + " · pinching the terminal does the same");
+            });
+            row.addView(b, new LinearLayout.LayoutParams(dp(40), dp(36)));
+            Ui.margins(b, dp(8), 0, 0, 0);
+        }
+        list.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void settingRow(LinearLayout parent, String label, String hint, String value, View.OnClickListener l) {

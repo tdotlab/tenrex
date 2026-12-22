@@ -53,19 +53,24 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** Opens or closes a group of tool calls. */
     interface Toggle { void toggle(ChatItem group); }
 
+    /** Whether thinking stays in view when the group it is in is closed. */
+    interface Thinking { boolean always(); }
+
     private final Context mCtx;
     private final List<ChatItem> mItems;
     private final Actions mActions;
     private final Toggle mToggle;
+    private final Thinking mThinking;
     private final Markwon mMarkwon;
     /** Parsed markdown per row, reused until the text changes. */
     private final Map<Long, Object[]> mRendered = new HashMap<>();
 
-    ChatAdapter(Context ctx, List<ChatItem> items, Actions actions, Toggle toggle) {
+    ChatAdapter(Context ctx, List<ChatItem> items, Actions actions, Toggle toggle, Thinking thinking) {
         mCtx = ctx;
         mItems = items;
         mActions = actions;
         mToggle = toggle;
+        mThinking = thinking;
         setHasStableIds(true);
         final int dp = Ui.dp(ctx, 1);
         mMarkwon = Markwon.builder(ctx)
@@ -104,10 +109,18 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     @Override public int getItemViewType(int position) { return mItems.get(position).kind; }
 
     void forget(ChatItem item) { mRendered.remove(item.key); }
+
+    /** A tap can land just as its row goes; then there is nothing left to redraw. */
+    private void rowChanged(RecyclerView.ViewHolder h) {
+        int at = h.getAdapterPosition();
+        if (at != RecyclerView.NO_POSITION) notifyItemChanged(at);
+    }
     void clearCache() { mRendered.clear(); }
 
     private Spanned markdown(ChatItem item) {
         String s = item.text.toString();
+        // A thought's title sits right over it, not a line apart.
+        if (item.kind == ChatItem.REASONING) s = s.replaceAll("(?m)^(\\*\\*[^*\\n]+\\*\\*)\\s*\\n+(?=\\S)", "$1  \n");
         Object[] cached = mRendered.get(item.key);
         if (cached != null && s.equals(cached[0])) return (Spanned) cached[1];
         Spanned sp = mMarkwon.toMarkdown(s);
@@ -139,7 +152,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder h, int position) {
         ChatItem item = mItems.get(position);
         ((Binder) h).bind(item);
-        indent(h.itemView, item.group != null);
+        indent(h.itemView, item.group != null && item.group.expanded);
     }
 
     /** Rows inside an open group sit in from the edge, on a thin rail. */
@@ -383,7 +396,8 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     // ---------------------------------------------------------------- groups
 
     private static final class Tally {
-        int commands, reads, edits, searches, tools, failed, visible, messages;
+        int commands, reads, edits, searches, tools, failed, messages;
+        int visible, thoughts;   // rows with something in them, and how many of those are thinking
     }
 
     private static Tally tally(ChatItem g) {
@@ -415,7 +429,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     t.visible++;
                     break;
                 case ChatItem.REASONING:
-                    if (c.running() || c.text.toString().trim().length() > 0) t.visible++;
+                    if (c.running() || c.text.toString().trim().length() > 0) { t.visible++; t.thoughts++; }
                     break;
                 default:
                     t.visible++;
@@ -423,6 +437,9 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         }
         return t;
     }
+
+    /** What a tap on the group would bring out or put away. */
+    private int folded(Tally t) { return mThinking.always() ? t.visible - t.thoughts : t.visible; }
 
     private static String plural(int n, String one, String many) { return n + " " + (n == 1 ? one : many); }
 
@@ -448,12 +465,12 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             }
             case ChatItem.REASONING: {
                 String s = c.text.toString().trim();
-                return s.isEmpty() ? "Thinking" : ChatItem.lastLines(s, 1).replace("**", "");
+                return s.isEmpty() ? "Thinking" : Ui.plain(ChatItem.lastLines(s, 1));
             }
             case ChatItem.ASSISTANT: {
                 String s = c.text.toString().trim();
                 int nl = s.indexOf('\n');
-                return nl < 0 ? s : s.substring(0, nl);
+                return Ui.plain(nl < 0 ? s : s.substring(0, nl));
             }
             default: return c.title == null ? "" : c.title;
         }
@@ -481,7 +498,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             ((FrameLayout) itemView).addView(box, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             box.setOnClickListener(v -> {
                 ChatItem g = ref[0];
-                if (g != null && tally(g).visible > 0) mToggle.toggle(g);
+                if (g != null && folded(tally(g)) > 0) mToggle.toggle(g);
             });
         }
         @Override public void bind(ChatItem g) {
@@ -521,28 +538,28 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             sub.setText(line);
             sub.setTextColor(!live && t.failed > 0 ? Ui.AMBER : Ui.MUTED);
             sub.setVisibility(line.isEmpty() ? View.GONE : View.VISIBLE);
-            chevron.setText(t.visible == 0 ? "" : g.expanded ? "▾" : "▸");
-            box.setContentDescription(head.getText() + (line.isEmpty() ? "" : ", " + line) + (t.visible == 0 ? "" : g.expanded ? ", tap to hide steps" : ", tap to show steps"));
+            chevron.setText(folded(t) == 0 ? "" : g.expanded ? "▾" : "▸");
+            box.setContentDescription(head.getText() + (line.isEmpty() ? "" : ", " + line) + (folded(t) == 0 ? "" : g.expanded ? ", tap to hide steps" : ", tap to show steps"));
         }
     }
 
+    /** A thought: its text, quieter than an answer, with nothing around it. */
     private final class ReasoningHolder extends RecyclerView.ViewHolder implements Binder {
-        final TextView head, tail;
+        final TextView body;
+        final ChatItem[] ref = new ChatItem[1];
         ReasoningHolder() {
-            super(padded(4, 4));
-            LinearLayout col = Ui.column(mCtx);
-            head = Ui.text(mCtx, 14, Ui.MUTED);
-            tail = Ui.text(mCtx, 14, Ui.FAINT);
-            col.addView(head);
-            col.addView(tail);
-            Ui.margins(tail, 0, Ui.dp(mCtx, 4), 0, 0);
-            ((FrameLayout) itemView).addView(col);
+            super(padded(4, 6));
+            body = Ui.text(mCtx, 14, Ui.MUTED);
+            body.setLineSpacing(0, 1.28f);
+            body.setMovementMethod(LinkMovementMethod.getInstance());
+            ((FrameLayout) itemView).addView(body, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            copyOnLongPress(body, ref, false);
         }
-        @Override public void bind(final ChatItem item) {
-            boolean live = item.running();
-            String summary = item.text.toString().trim();
+        @Override public void bind(ChatItem item) {
+            ref[0] = item;
+            boolean empty = item.text.toString().trim().isEmpty();
             // A finished reasoning item with no summary says nothing; it takes no space.
-            boolean hide = !live && summary.isEmpty();
+            boolean hide = !item.running() && empty;
             ViewGroup.LayoutParams lp = itemView.getLayoutParams();
             if (lp != null) {
                 lp.height = hide ? 0 : ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -550,24 +567,8 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             }
             itemView.setVisibility(hide ? View.GONE : View.VISIBLE);
             if (hide) return;
-            String label = live ? "Thinking" : item.durationMs >= 0 ? "Thought for " + Ui.duration(item.durationMs) : "Thought";
-            head.setText(label + (summary.isEmpty() ? "" : item.expanded ? "  ▾" : "  ▸"));
-            if (summary.isEmpty()) {
-                tail.setVisibility(View.GONE);
-            } else if (item.expanded) {
-                tail.setVisibility(View.VISIBLE);
-                tail.setMaxLines(Integer.MAX_VALUE);
-                tail.setEllipsize(null);
-                tail.setText(summary.replace("**", ""));
-            } else if (live) {
-                tail.setVisibility(View.VISIBLE);
-                tail.setMaxLines(2);
-                tail.setEllipsize(TextUtils.TruncateAt.END);
-                tail.setText(ChatItem.lastLines(summary, 1).replace("**", ""));
-            } else {
-                tail.setVisibility(View.GONE);
-            }
-            itemView.setOnClickListener(v -> { item.expanded = !item.expanded; notifyItemChanged(getAdapterPosition()); });
+            if (empty) body.setText("Thinking…");
+            else mMarkwon.setParsedMarkdown(body, markdown(item));
         }
     }
 
@@ -601,7 +602,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 ChatItem it = ref[0];
                 if (it == null) return;
                 it.expanded = !it.expanded;
-                notifyItemChanged(getAdapterPosition());
+                rowChanged(this);
             });
         }
         @Override public void bind(ChatItem item) {
@@ -657,7 +658,7 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 ChatItem it = ref[0];
                 if (it == null) return;
                 it.expanded = !it.expanded;
-                notifyItemChanged(getAdapterPosition());
+                rowChanged(this);
             });
         }
         @Override public void bind(ChatItem item) {

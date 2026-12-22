@@ -60,6 +60,26 @@ multi-hour rebuild and its root cause is unverified.
 A purple big-letter icon was rejected. The launcher icon is an amber `>_` prompt (chevron
 plus block cursor) on flat near-black, centred in the adaptive-icon safe zone.
 
+## 2026-12-21: fix the bootstrap in the recipe, and give Codex its own OpenSSL
+
+Supersedes the workaround of 2026-12-20 (which, in `fix-prefix.sh`, only ever removed the two
+packages; it never filled the variables, whose moment is the first launch). The recipe now
+packs the dependency closure and tells the second stage what it needs. Both Codex builds stopped
+relying on the prefix's OpenSSL because `pkg upgrade` replaces it: linked in for armv7, a private
+copy in `lib/ssl3` for arm64, whose binary is not ours to relink. Bumping the bootstrap to
+OpenSSL 4 instead would have broken the arm64 Codex we pin.
+
+## 2026-12-22: one app, not Termux with a chat on it
+
+The maintainer's word on the sister app applies here too: strip Termux down as far as it takes, but
+keep it a working computer, with packages, SSH and programs in the background. So 0.8 deletes
+Termux's screens instead of restyling them and writes its own around the emulator and the service,
+the way Lemux 0.6 does. `~/.termux/termux.properties`, fonts and colours keep working, and so do the
+`termux-*` commands: packages' scripts call them. The Linux side became a plain asset, because as a
+native library Android keeps a second copy of it. Version names lost Termux's `0.118.0+lab.`; the
+terminal says `TENREX_VERSION`, and `TERMUX_VERSION` stays because scripts test for it. Left out of
+what Lemux has: agents, profiles, channels, routines and its colours, which belong to Hermes.
+
 ## Standing rules
 
 Ask before installing anything on a phone. Keep the builder unprivileged; ask before

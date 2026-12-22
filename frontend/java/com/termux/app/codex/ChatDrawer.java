@@ -66,7 +66,7 @@ final class ChatDrawer {
         mDrawerChatItems = chatItems;
         d.addView(chatItems);
         LinearLayout termItems = Ui.column(mActivity);
-        termItems.addView(drawerItem("New terminal", v -> { mActivity.mDrawer.closeDrawer(Gravity.START); mActivity.newTerminalSession(); }));
+        termItems.addView(drawerItem("New terminal", v -> { mActivity.mDrawer.closeDrawer(Gravity.START); mActivity.mTerminal.add(); }));
         termItems.addView(drawerItem("Chat", v -> mActivity.showTab(false, true)));
         mDrawerTermItems = termItems;
         d.addView(termItems);
@@ -106,18 +106,13 @@ final class ChatDrawer {
         mUsage = Ui.text(mActivity, 12, Ui.MUTED);
         mUsage.setPadding(dp(16), dp(10), dp(16), dp(4));
         d.addView(mUsage);
-        // Equal widths so a large font can't push a button off the edge, and the navigation bar's
-        // height under it when the window draws behind it.
+        // Equal widths so a large font can't push a button off the edge.
         final LinearLayout row = Ui.row(mActivity);
         row.setPadding(dp(12), dp(6), dp(12), dp(16));
         row.addView(smallAction("Settings", v -> mActivity.openSettings()));
         row.addView(smallAction("Log", v -> showLog()));
         row.addView(smallAction("Restart", v -> mActivity.restartCodex()));
         d.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        d.setOnApplyWindowInsetsListener((v, insets) -> {
-            row.setPadding(dp(12), dp(6), dp(12), dp(16) + insets.getSystemWindowInsetBottom());
-            return insets;
-        });
         return d;
     }
 
@@ -214,8 +209,8 @@ final class ChatDrawer {
     void renderSessions() {
         if (mSessionList == null) return;
         mSessionList.removeAllViews();
-        int n = mActivity.terminalSessionCount();
-        int cur = mActivity.terminalCurrentSession();
+        int n = mActivity.mTerminal.count();
+        int cur = mActivity.mTerminal.current();
         if (n == 0) {
             TextView t = Ui.text(mActivity, 14, Ui.FAINT);
             t.setText("No terminals running.");
@@ -230,12 +225,12 @@ final class ChatDrawer {
             row.setBackground(Ui.ripple(mActivity, i == cur ? Ui.SURFACE2 : Ui.SURFACE, 0, 0));
             LinearLayout col = Ui.column(mActivity);
             TextView t = Ui.text(mActivity, 15, Ui.TEXT);
-            t.setText(mActivity.terminalSessionLabel(i));
+            t.setText(mActivity.mTerminal.label(i));
             t.setSingleLine(true);
             t.setEllipsize(TextUtils.TruncateAt.END);
             if (i == cur) t.setTypeface(Typeface.DEFAULT_BOLD);
             col.addView(t);
-            String detail = mActivity.terminalSessionDetail(i);
+            String detail = mActivity.mTerminal.detail(i);
             if (detail != null && !detail.isEmpty()) {
                 TextView h = Ui.mono(mActivity, 12, Ui.MUTED);
                 h.setText(detail);
@@ -252,22 +247,28 @@ final class ChatDrawer {
             more.setBackground(Ui.ripple(mActivity, i == cur ? Ui.SURFACE2 : Ui.SURFACE, 16, 0));
             more.setOnClickListener(v -> sessionActions(which));
             row.addView(more, new LinearLayout.LayoutParams(dp(36), dp(36)));
-            row.setOnClickListener(v -> { mActivity.switchTerminalSession(which); mActivity.mDrawer.closeDrawer(Gravity.START); });
+            row.setOnClickListener(v -> { mActivity.mTerminal.select(which); mActivity.mDrawer.closeDrawer(Gravity.START); });
             row.setOnLongClickListener(v -> { sessionActions(which); return true; });
             mSessionList.addView(row, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }
 
     private void sessionActions(final int i) {
-        LinearLayout root = sheetBody(mActivity, mActivity.terminalSessionLabel(i), null);
+        LinearLayout root = sheetBody(mActivity, mActivity.mTerminal.label(i), null);
         final Dialog d = sheet(root);
+        sheetRow(root, "Text and links", "Copy, share, paste, open a link from it", false, false, v -> {
+            d.dismiss();
+            mActivity.mDrawer.closeDrawer(Gravity.START);
+            mActivity.mTerminal.select(i);
+            mActivity.mTerminal.textMenu();
+        });
         sheetRow(root, "Rename", null, false, false, v -> {
             d.dismiss();
             final EditText name = field(mActivity, "Name", false);
-            name.setText(mActivity.terminalSessionLabel(i));
+            name.setText(mActivity.mTerminal.label(i));
             name.selectAll();
             Dialog p = panel(mActivity, "Rename terminal", null, name, "Rename", () -> {
-                mActivity.renameTerminalSession(i, name.getText().toString().trim());
+                mActivity.mTerminal.rename(i, name.getText().toString().trim());
                 renderSessions();
             }, null, null);
             // The field's keyboard would otherwise stay up over the drawer.
@@ -276,7 +277,7 @@ final class ChatDrawer {
         });
         sheetRow(root, "Close", "Ends whatever is running in it", false, true, v -> {
             d.dismiss();
-            mActivity.closeTerminalSession(i);
+            mActivity.mTerminal.close(i);
         });
         d.show();
     }

@@ -292,7 +292,21 @@ final class Composer {
             if (u != null) uris.add(u);
         }
         if (uris.isEmpty() && data.getData() != null) uris.add(data.getData());
-        if (uris.isEmpty()) return true;
+        attach(uris);
+        return true;
+    }
+
+    /** Text from another app, after anything typed already. */
+    void insert(String text) {
+        String typed = mInput.getText().toString();
+        mInput.setText(typed.trim().isEmpty() ? text : typed + (typed.endsWith("\n") ? "" : "\n\n") + text);
+        mInput.setSelection(mInput.length());
+        mInput.requestFocus();
+    }
+
+    /** Copies what was picked, or shared from another app, into the home folder. */
+    void attach(final List<Uri> uris) {
+        if (uris.isEmpty()) return;
         mCopying += uris.size();
         refreshStrip();
         final android.content.Context app = mActivity.getApplicationContext();
@@ -312,7 +326,6 @@ final class Composer {
                 });
             }
         }, "attach-copy").start();
-        return true;
     }
 
     private void add(String path) {

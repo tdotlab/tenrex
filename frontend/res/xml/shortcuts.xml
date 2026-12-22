@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Long-press on the app icon. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:targetApi="n_mr1">
+    <shortcut
+        android:shortcutId="terminal"
+        android:enabled="true"
+        android:icon="@drawable/ic_tenrex_shortcut_terminal"
+        android:shortcutShortLabel="@string/shortcut_terminal">
+        <intent
+            android:action="com.termux.app.TERMINAL"
+            android:targetPackage="com.termux"
+            android:targetClass="com.termux.app.TermuxActivity" />
+    </shortcut>
+</shortcuts>
