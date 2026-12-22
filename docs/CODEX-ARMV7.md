@@ -8,8 +8,8 @@ upstream `rust-v0.174.0-alpha.9` plus stacked commits); the public release recip
 ## Patches
 
 Exports of the commits after tag `armv7-0.174.0-alpha.9-2` in `codex-armv7-source`; edit
-there, then re-export. `android-perf.patch` covers two commits. None is in the public build
-repo or compiled into a phone `codex` yet. `v8-152.2.0-android-arm.patch` is different: it
+there, then re-export. `android-perf.patch` covers two commits. All four are in the public build
+repo as patches 11-14 and in its CI builds from revision 3 on, which no phone has run. `v8-152.2.0-android-arm.patch` is different: it
 patches the downloaded `v8` crate and lives only here.
 
 - `notify-on-process-exit.patch`: Codex tells the model when a background command

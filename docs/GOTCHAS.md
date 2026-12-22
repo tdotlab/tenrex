@@ -16,7 +16,9 @@ not fix dex checksums if it ever rewrites a termux-am deb.
 `ci-bootstrap-f1cec3c` ships `dpkg-perl` (Depends on `clang`, not installed): apt then refuses
 every install with "Unmet dependencies". Its second stage ran with empty
 `TERMUX_PACKAGE_MANAGER` and `TERMUX_PACKAGE_ARCH`, so no postinst ran on first launch. Both
-are patched around in the APK build. Never trust a green recipe exit code: search the
+were faults of Termux's `build-bootstraps.sh` as we call it: it packs every `.deb` the compile
+produced, build dependencies included, and fills the two variables from ones it never set. The
+recipe edits it since 2026-12-21; `fix-bootstrap.py` still repairs older bootstraps. Never trust a green recipe exit code: search the
 unpacked zip for `/data/data/com.termux` after a rebuild (the `termux-tools` problem passed
 a successful exit).
 
@@ -30,9 +32,18 @@ refused a tag (the release falls back to `main`).
 ## Codex binaries
 
 Termux's repo dropped codex 0.174.0 (all mirrors 404). 0.179.0 needs `libssl.so.4` (OpenSSL
-4) and will not run on a bootstrap with OpenSSL 3. The workaround pulls 0.174.0 out of an
-older CI run's artifact, which expires about March 2027 (see STATUS.md). A newer arm64 Codex
-needs a newer bootstrap.
+4) and will not run on a bootstrap with OpenSSL 3; a newer arm64 Codex needs a newer bootstrap.
+Where 0.174.0 comes from now: BUILD.md.
+
+`pkg upgrade` has replaced OpenSSL 3 with 4 since December 2026, and removes `libssl.so.3`.
+Anything we ship that links it stops starting that day, so Codex must not use the prefix's copy.
+Packages from Termux's repo that link OpenSSL (openssh, for one) want 4: installed onto our
+bootstrap without an upgrade they do not start, which is why openssh is built into it.
+
+Codex keeps a chat's approval and sandbox settings in the chat's file. A chat once given full
+access keeps it, over restarts too, until a request says otherwise; sending only
+`approvalPolicy` is not enough, because commands then run without a sandbox to refuse them.
+See Approval modes in ARCHITECTURE.md.
 
 ## Build and CI
 
@@ -57,7 +68,7 @@ needs a newer bootstrap.
 ## Emulation checks (no phone needed)
 
 Termux's own docker image plus qemu-user-static reproduces first launch well enough to test
-bootstrap and prefix changes: `apt-get install qemu-user-static`, start `dockerd`, pull
+bootstrap and prefix changes; `ci/start-prefix.sh` does it for an APK. By hand: `apt-get install qemu-user-static`, start `dockerd`, pull
 `mirror.gcr.io/termux/termux-docker:aarch64` (or `:arm`), `docker export` to a directory,
 mount `binfmt_misc` as root and register `qemu-aarch64` with flags `POF` (no
 `--privileged`). Extract the bootstrap zip (inside the APK as `lib/<abi>/libtermux-bootstrap.so`;

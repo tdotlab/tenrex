@@ -60,6 +60,15 @@ multi-hour rebuild and its root cause is unverified.
 A purple big-letter icon was rejected. The launcher icon is an amber `>_` prompt (chevron
 plus block cursor) on flat near-black, centred in the adaptive-icon safe zone.
 
+## 2026-12-21: fix the bootstrap in the recipe, and give Codex its own OpenSSL
+
+Supersedes the workaround of 2026-12-20 (which, in `fix-prefix.sh`, only ever removed the two
+packages; it never filled the variables, whose moment is the first launch). The recipe now
+packs the dependency closure and tells the second stage what it needs. Both Codex builds stopped
+relying on the prefix's OpenSSL because `pkg upgrade` replaces it: linked in for armv7, a private
+copy in `lib/ssl3` for arm64, whose binary is not ours to relink. Bumping the bootstrap to
+OpenSSL 4 instead would have broken the arm64 Codex we pin.
+
 ## Standing rules
 
 Ask before installing anything on a phone. Keep the builder unprivileged; ask before

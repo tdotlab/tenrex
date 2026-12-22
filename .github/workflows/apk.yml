@@ -114,11 +114,18 @@ jobs:
       - name: Check what it installs
         run: python3 ci/check-apk.py "$APK" "bootstrap-$ARCH.zip"
 
+      - name: Start it in an emulated phone
+        timeout-minutes: 20
+        run: |
+          sudo apt-get install -y -qq qemu-user-static >/dev/null
+          ci/start-prefix.sh "$APK" "bootstrap-$ARCH.zip" "$ARCH"
+
       - uses: actions/upload-artifact@v4
         with:
           name: tenrex-${{ matrix.label }}
           path: ${{ env.APK }}
           compression-level: 0
+          retention-days: 30   # two APKs are about 570 MB of the account's quota
 
       - name: Build log on failure
         if: failure()

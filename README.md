@@ -6,7 +6,7 @@ with a native chat front end for the [Codex](https://github.com/openai/codex) CL
 itself inside. One activity, two tabs: Chat and Terminal, sharing one set of files and
 packages. Also holds the build files and notes for unreleased 32-bit (armv7) Codex work.
 
-Licensed GPLv3 (see `LICENSE`); the front end is Termux-derived. Status: 0.7.5, built by
+Licensed GPLv3 (see `LICENSE`); the front end is Termux-derived. Status: 0.7.6, built by
 CI, not yet run on a phone. APKs and bootstraps are never committed.
 
 ## Read next
