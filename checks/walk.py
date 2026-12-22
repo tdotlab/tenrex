@@ -43,6 +43,7 @@ def prepare():
     adb("reverse", "tcp:8399", "tcp:8399", check=True)
     for s in ("window_animation_scale", "transition_animation_scale", "animator_duration_scale"):
         sh("settings put global %s 0" % s)
+    sh("chmod 755 /data/local/tmp")
     sh("settings put global hide_error_dialogs 1")  # a slow emulator's launcher is not our problem
     adb("uninstall", PKG)
     sh("logcat -c; logcat -b crash -c")
@@ -56,8 +57,11 @@ def allow():
 
 
 def configure():
-    app("mkdir -p home/.codex; printf '%s' > home/.codex/config.toml" % CONFIG.replace('"', '\\"').replace("\n", "\\n"))
-    print(app("cat home/.codex/config.toml")[:80])
+    with open("config.toml", "w") as f:
+        f.write(CONFIG)
+    adb("push", "config.toml", "/data/local/tmp/config.toml", check=True)
+    app("mkdir -p home/.codex; cat /data/local/tmp/config.toml > home/.codex/config.toml")
+    check("model_provider = \"practice\"" in app("cat home/.codex/config.toml"), "Codex is pointed at the stand-in model")
 
 
 def composer():
@@ -160,7 +164,8 @@ def fresh(apk):
     no_termux("the drawer")
     tap("Restart")
     key("BACK")
-    expect("What are we building?", 40 * SLOW)
+    if expect("What are we building?", 40 * SLOW) is None:
+        done("no chat to go on with")
     time.sleep(1)
     shot("05-empty-chat")
     no_termux("the empty chat")
@@ -333,7 +338,8 @@ def update(old, new):
     app("echo mine > home/mine.txt; echo '{}' > home/.codex/keep-me.json")
     sh("am force-stop " + PKG)
     launch()
-    expect("What are we building?", 60 * SLOW)
+    if expect("What are we building?", 60 * SLOW) is None:
+        done("no chat to go on with")
     say("What is taking up room on this phone?")
     expect(re.compile("is nearly empty"), 60 * SLOW)
     shot("u2-old-chat")

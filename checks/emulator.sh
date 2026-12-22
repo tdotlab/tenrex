@@ -1,6 +1,6 @@
 #!/bin/bash
 # Starts an emulator on a GitHub runner and waits for it.
-#   emulator.sh API
+#   emulator.sh API [linux]     linux: lets it run an ordinary static Linux program from an app
 set -euo pipefail
 api=$1
 echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
@@ -20,3 +20,17 @@ for _ in $(seq 150); do
 done
 "$ANDROID_HOME/platform-tools/adb" shell input keyevent 82
 echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+if [ "${2:-}" = linux ]; then
+    # OpenAI's Linux build of Codex makes system calls that Android's filter for apps stops. Android
+    # leaves the filter off if SELinux was permissive when it started: so permissive, and start again.
+    adb=$ANDROID_HOME/platform-tools/adb
+    "$adb" root; sleep 4; "$adb" wait-for-device
+    "$adb" shell 'setenforce 0; setprop sys.boot_completed 0; stop; start'
+    for _ in $(seq 90); do
+        [ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && break
+        sleep 2
+    done
+    sleep 10
+    "$adb" shell input keyevent 82
+    "$adb" shell getenforce
+fi
