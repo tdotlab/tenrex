@@ -3,6 +3,7 @@
 # Termux's own docker image under QEMU, then starts what the app needs: Codex (also over the
 # protocol the chat uses), apt and sshd. Then it takes the prefix's OpenSSL away, as Termux's
 # move to a new one does, and starts Codex again. No sign-in, no model, no Android app.
+# OFFLINE=1 skips the one step that downloads (a package with apt).
 # Needs docker, unzip, python3 and qemu-user-static with its binfmt handler registered.
 set -euo pipefail
 apk=${1:?} bootstrap=${2:?}
@@ -49,11 +50,12 @@ docker exec "$name" /data/data/com.termux/files/usr/bin/mkdir -p "$APP"
 tar -C "$work" --owner=1000 --group=1000 -cf - files cache | docker cp - "$name:$APP"
 docker exec "$name" /data/data/com.termux/files/usr/bin/chown 1000:1000 "$APP"
 
-app() { # as the app: its user and its environment
-    docker exec -i --user 1000:1000 -w "$APP/files/home" "$name" "$P/bin/env" -i PREFIX="$P" HOME="$APP/files/home" \
-        PATH="$P/bin" TMPDIR="$P/tmp" LANG=en_US.UTF-8 TERM=xterm-256color ANDROID_ROOT=/system ANDROID_DATA=/data \
-        TERMUX__PREFIX="$P" TERMUX__ROOTFS="$APP/files" TERMUX_APP__DATA_DIR="$APP" \
-        LD_PRELOAD="$P/lib/libtermux-exec-ld-preload.so" "$P/bin/bash" -c "$1"
+app() { # as the app: its user and its environment. Not with env, which needs the OpenSSL that goes.
+    local v=() e
+    for e in PREFIX="$P" HOME="$APP/files/home" PATH="$P/bin" TMPDIR="$P/tmp" LANG=en_US.UTF-8 TERM=xterm-256color \
+        ANDROID_ROOT=/system ANDROID_DATA=/data TERMUX__PREFIX="$P" TERMUX__ROOTFS="$APP/files" \
+        TERMUX_APP__DATA_DIR="$APP" LD_PRELOAD="$P/lib/libtermux-exec-ld-preload.so"; do v+=(-e "$e"); done
+    docker exec -i --user 1000:1000 -w "$APP/files/home" "${v[@]}" "$name" "$P/bin/bash" -c "$1"
 }
 codex='
     codex --version || exit 1
@@ -77,9 +79,12 @@ app "sh $P/libexec/cdxlab/fix-prefix.sh; ls $P/var/cache/cdxlab/debs/*.deb 2>/de
 echo "== codex"
 app "$codex"
 echo "== apt"
-app 'apt-get check && dpkg --audit && apt-config dump DPkg::Pre-Install-Pkgs'
+app 'apt-get check && dpkg --audit'
+if [ -z "${OFFLINE:-}" ]; then # from Termux's repository, through the hook that renames it
+    app 'apt-get update -qq && apt-get install -y -qq tree && tree --version && ! grep -c com.termux $PREFIX/bin/tree'
+fi
 echo "== sshd"
-app 'ls $PREFIX/etc/ssh/ssh_host_*_key && sshd -t && sshd -T | grep -E "^port "'
+app 'ls $PREFIX/etc/ssh/ssh_host_*_key && sshd -t && sshd -T | grep -ix "port 8023"'
 echo "== codex after an OpenSSL upgrade"
 docker exec --user 1000:1000 "$name" "$P/bin/bash" -c "rm -f $P/lib/libssl.so* $P/lib/libcrypto.so*"
 app "$codex"
