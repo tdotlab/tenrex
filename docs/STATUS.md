@@ -57,7 +57,7 @@ New in 0.7.6, all of it fixes:
 
 | Claim | Evidence |
 | --- | --- |
-| The chat does what it should | `frontend/test`: 40 tests of the real classes against a fake app-server, in Robolectric. Most fail on 0.7.5. |
+| The chat does what it should | `frontend/test`: 42 tests of the real classes against a fake app-server, in Robolectric. Most fail on 0.7.5. |
 | New install, update from 0.7.6, everything the walk covers | WALKROW |
 | Full access really ends | Also tried on the real armv7 Codex (revision 3) under QEMU with a stand-in model server: 0.7.5's requests still ran commands unasked, 0.7.6's ask. |
 | The APK's files work together | Each APK build installs its files in Termux's docker image under QEMU as a first launch does (`ci/start-prefix.sh`). Run `50976495553`, both architectures: second stage, `apt install`, `sshd` configured on 8023, `codex` and a chat over the app-server, and Codex again after the prefix's OpenSSL is removed. An SSH login on 8023 was also tried, on arm. Not covered: the Android app itself, a sign-in, a real model. |

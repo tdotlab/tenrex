@@ -1057,11 +1057,16 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         mStatusBar.setVisibility(w ? View.VISIBLE : View.GONE);
         mComposer.update(w);
         if (!w) { mMain.removeCallbacks(mTick); return; }
-        mStatusText.setText(currentActivity());
-        mStatusTime.setText(mTurnId == null ? "" : Ui.duration(System.currentTimeMillis() - mTurnStartedAt));
+        String now = currentActivity();
+        // Nothing moves until they answer, the clock included; the answer calls this again.
+        boolean waiting = WAITING.equals(now);
+        mStatusText.setText(now);
+        mStatusTime.setText(mTurnId == null || waiting ? "" : Ui.duration(System.currentTimeMillis() - mTurnStartedAt));
         mMain.removeCallbacks(mTick);
-        mMain.postDelayed(mTick, 1000);
+        if (!waiting) mMain.postDelayed(mTick, 1000);
     }
+
+    private static final String WAITING = "Waiting for you";
 
     private String currentActivity() {
         if (mStopping) return "Stopping…";
@@ -1069,7 +1074,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
         if (mTurnId == null) return "Sending…";
         List<ChatItem> rows = mTranscript.all();
         for (ChatItem c : rows) {
-            if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) return "Waiting for you";
+            if ((c.kind == ChatItem.APPROVAL || c.kind == ChatItem.QUESTION) && !c.resolved) return WAITING;
         }
         for (int i = rows.size() - 1; i >= 0; i--) {
             ChatItem c = rows.get(i);

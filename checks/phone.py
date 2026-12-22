@@ -30,11 +30,12 @@ def app(cmd):
 
 def nodes():
     for _ in range(4):
-        sh("rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml")
+        said = sh("rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml 2>&1")
         x = adb("exec-out", "cat", "/data/local/tmp/ui.xml", raw=True)
         try:
             root = ET.fromstring(x)
         except ET.ParseError:
+            print("no screen dump:", (said or "").strip()[:200], flush=True)
             time.sleep(1)
             continue
         out = []
