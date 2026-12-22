@@ -164,6 +164,24 @@ public class SetupTest {
         assertEquals(Setup.Step.DONE, Setup.step());
     }
 
+    /** A small phone may have no room for two of them at once, only for one after the other. */
+    @Test public void aTightUpdateTakesTheOldCodexOutFirst() throws Exception {
+        apk("a newer shell\n");
+        File bin = new File(mPrefix, "bin");
+        assertTrue(bin.mkdirs());
+        Files.write(new File(bin, "codex").toPath(), new byte[3_000_000]);
+        mRoom = (40L << 20) - 1_000_000;
+        run();
+        assertEquals(Setup.problem(), Setup.Step.DONE, Setup.step());
+        assertEquals("#!/bin/sh\necho codex\n", read("bin/codex"));
+        Files.write(new File(bin, "codex").toPath(), new byte[3_000_000]);
+        new File(mPrefix, "var/lib/cdxlab/overlay.stamp").delete();
+        mRoom = (40L << 20) - 9_000_000; // not even that
+        run();
+        assertTrue(Setup.needsRoom());
+        assertEquals(3_000_000, new File(bin, "codex").length());
+    }
+
     @Test public void howMuchToClear() {
         assertNull(Setup.roomAdvice(false, 0, 0));
         assertNull(Setup.roomAdvice(false, 500_000_000, 500_000_000));

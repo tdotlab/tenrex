@@ -124,7 +124,7 @@ final class Setup {
             try (InputStream in = ctx.getAssets().open(SIZES_ASSET)) { p.load(in); } catch (Exception e) { return 0; }
             try { system = Long.parseLong(p.getProperty("system", "0").trim()); } catch (NumberFormatException ignored) {}
         }
-        return system + codex[0] + SPARE;
+        return system + codex[0] + (systemReady() ? SPARE_UPDATE : SPARE);
     }
 
     static long free(Context ctx) { return ctx.getFilesDir().getUsableSpace(); }
@@ -145,7 +145,16 @@ final class Setup {
     }
 
     private static void checkRoom(Context ctx) throws Stop {
-        String advice = roomAdvice(sUpdating, needed(ctx), free(ctx));
+        long need = needed(ctx), have = free(ctx);
+        File old = new File(CodexOverlay.codexPath());
+        if (sUpdating && have < need && have + old.length() >= need) {
+            // Too little for the old Codex and the new one side by side, enough for one after the other.
+            line("Taking the old Codex out first");
+            //noinspection ResultOfMethodCallIgnored
+            old.delete();
+            return;
+        }
+        String advice = roomAdvice(sUpdating, need, have);
         if (advice != null) throw new Stop("Not enough free storage", advice, true);
     }
 
