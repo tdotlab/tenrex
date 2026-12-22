@@ -230,7 +230,8 @@ def fresh(apk):
     keyboard_away()
     shot("13-approval")
     tap("Allow once")
-    note("Codex is working", 5)
+    if SLOW == 1:  # on the 32-bit emulator the command can't start (docs/GOTCHAS.md), so the turn is over too soon to see
+        note("Codex is working", 5)
     expect(re.compile("is ready"), 40 * SLOW)
 
     if os.environ.get("TERMINAL") != "0":
