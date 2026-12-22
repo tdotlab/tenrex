@@ -93,5 +93,10 @@ Robolectric's `Os.chmod` and `symlink` do nothing.
 
 ## 32-bit specifics
 
+On a phone Codex runs commands with Android's own `/system/bin/sh` (what `getpwuid` names), under our
+`LD_PRELOAD`. So the armv7 APK on a 64-bit phone fails at every command: a 64-bit shell cannot load the
+32-bit library. The 32-bit walk shows the same ("exit 1"), its emulator being a 64-bit one; a real 32-bit
+phone has a 32-bit shell.
+
 V8 for armv7 has no prebuilt; code mode needs a source build (about 2 h). `Temporal` and
 `WebAssembly` are `undefined` in a code cell on the phone. See [CODEX-ARMV7.md](CODEX-ARMV7.md).

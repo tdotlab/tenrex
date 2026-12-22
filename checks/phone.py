@@ -125,7 +125,7 @@ def shot(name):
 def done(name):
     for line in ("logcat -d -b crash | tail -60",):
         crash = sh(line)
-        if PKG in crash and "shell-induced crash" not in crash:
+        if re.search("Process: %s|>>> %s" % (PKG, PKG), crash) and "shell-induced crash" not in crash:
             problems.append("the app crashed")
             print(crash)
     print("\n%s: %s" % (name, "all of it held" if not problems else "%d problem(s)" % len(problems)))
