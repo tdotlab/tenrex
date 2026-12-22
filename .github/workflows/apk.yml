@@ -25,6 +25,8 @@ on:
 
 jobs:
   apk:
+    # On a branch only when the commit says [apk]: the two take up about 400 MB of the account's storage.
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[apk]')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
