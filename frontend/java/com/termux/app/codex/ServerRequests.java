@@ -42,7 +42,7 @@ final class ServerRequests implements ChatAdapter.Actions {
                     c.text.append(net.optString("host"));
                 } else {
                     c.title = "Run this command?";
-                    String cmd = str(p, "command");
+                    String cmd = Ui.command(str(p, "command"));
                     if (cmd != null) c.text.append(cmd);
                 }
                 String reason = str(p, "reason");

@@ -66,7 +66,7 @@ public class OneAppTest extends ChatTestCase {
         assertFalse(String.join("|", screen()).contains("Looking around"));
         tap("Ran 1 command");
         String open = String.join("|", screen());
-        assertTrue(open, open.contains("Looking around\n\nThe folder first.") && open.contains("Adding up"));
+        assertTrue(open, open.contains("Looking around\nThe folder first.") && open.contains("Adding up"));
         assertFalse(open, open.contains("**"));
         tap("Ran 1 command");
         assertFalse(String.join("|", screen()).contains("Adding up"));
@@ -166,6 +166,17 @@ public class OneAppTest extends ChatTestCase {
         tap("Carry on");
         FakeCodex.until("Codex starts", () -> CodexClient.get().getState() == CodexClient.State.READY);
         assertNull(Crash.last(mChat));
+    }
+
+    @Test public void commandsWithoutTheShellAroundThem() {
+        String sh = "/data/data/com.tenrex/files/usr/bin/bash -lc ";
+        assertEquals("ls -la ~ | head", Ui.command(sh + "'ls -la ~ | head'"));
+        assertEquals("ls", Ui.command(sh + "ls"));
+        assertEquals("echo \"it's $HOME\"", Ui.command(sh + "\"echo \\\"it's \\$HOME\\\"\""));
+        assertEquals("echo 'a b'", Ui.command(sh + "'echo '\"'\"'a b'\"'\"''"));
+        assertEquals(sh + "'ls' more", Ui.command(sh + "'ls' more"));
+        assertEquals("git status", Ui.command("git status"));
+        assertEquals("The question is room", Ui.plain("The question is *room*"));
     }
 
     @Test public void theNotificationInWords() {

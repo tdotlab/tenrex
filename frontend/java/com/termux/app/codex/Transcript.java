@@ -132,7 +132,7 @@ final class Transcript {
             }
             case "commandExecution": {
                 c = ensure(ChatItem.COMMAND, id);
-                c.title = str(it, "command");
+                c.title = Ui.command(str(it, "command"));
                 c.text.setLength(0);
                 c.text.append(commandLabel(it.optJSONArray("commandActions")));
                 c.status = it.optString("status", phase == 1 ? "inProgress" : "completed");
@@ -419,8 +419,13 @@ final class Transcript {
 
     /** Opens or closes a group. */
     void toggle(ChatItem g) {
+        int i = mItems.indexOf(g);
+        View head = i < 0 ? null : mLayout.findViewByPosition(i);
+        int top = head == null ? 0 : head.getTop() - mList.getPaddingTop();
         g.expanded = !g.expanded;
         relist(g);
+        // The line that was tapped stays under the finger; the list grows downwards from it.
+        if (head != null) mLayout.scrollToPositionWithOffset(i, top);
         mActivity.updateEmpty();
     }
     /** Every row, those inside closed groups too, in order. */

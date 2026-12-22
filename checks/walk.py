@@ -70,6 +70,12 @@ def composer():
             return b
 
 
+def keyboard_away():
+    if "mInputShown=true" in sh("dumpsys input_method | grep mInputShown"):
+        key("BACK")
+        time.sleep(1)
+
+
 def say(text):
     tap(composer())
     type_text(text)
@@ -96,6 +102,15 @@ def note(want, timeout=20):
     check(want in " | ".join(notes()), "the notification says %r: %s" % (want, notes()))
 
 
+def unfold():
+    """Opens every folded notification, for the buttons on ours."""
+    for _ in range(4):
+        b = [b for t, d, b, _ in nodes() if d == "Expand"]
+        if not b or seen("Quit", 1):
+            return
+        tap(b[-1])
+
+
 def ticks():
     out = app("wc -l < home/ticks 2>/dev/null")
     return int(out) if out.isdigit() else 0
@@ -113,6 +128,8 @@ def room():
     seen(re.compile("Looking at the home folder"), 10 * SLOW)
     expect(re.compile("is nearly empty"), 40 * SLOW)
     time.sleep(2)
+    keyboard_away()
+    time.sleep(1)
     shot("07-answered")
     print(" | ".join(words())[:800])
 
@@ -179,6 +196,7 @@ def fresh(apk):
     time.sleep(1)
     shot("08-work-open")
     expect(re.compile("Measuring"))
+    expect("$ du -sh $PREFIX 2>/dev/null", 2, "the command, without the shell around it")
     check(not [w for w in words() if "**" in w], "no raw asterisks")
     tap(re.compile("^Worked for"))
     time.sleep(0.5)
@@ -202,14 +220,17 @@ def fresh(apk):
     shot("11-thinking-shown")
 
     print("\n== an approval")
+    tap("Default")
+    time.sleep(1)
+    shot("12-approval-modes")
+    tap("Ask first")
     say("Install tree please")
-    expect(re.compile("Run this command"), 40 * SLOW)
+    expect("Run this command?", 40 * SLOW)
     note("waiting for your answer")
-    shot("12-approval")
-    b = seen(re.compile("^(Allow|Yes|Run|Approve)"), 3)
-    if b:
-        tap(b)
-        note("Codex is working", 5)
+    keyboard_away()
+    shot("13-approval")
+    tap("Allow once")
+    note("Codex is working", 5)
     expect(re.compile("is ready"), 40 * SLOW)
 
     if os.environ.get("TERMINAL") != "0":
@@ -224,7 +245,7 @@ def terminal():
     shot("14-terminal")
     no_termux("the terminal")
     print(" | ".join(words()))
-    type_text("echo $PREFIX; tput colors; pkg --version | head -1")
+    type_text("echo $PREFIX; uname -m; codex --version")
     key("ENTER")
     time.sleep(3 * SLOW)
     type_text("while sleep 1; do date >> ~/ticks; done &")
@@ -233,10 +254,11 @@ def terminal():
     shot("15-terminal-used")
     check(ticks() > 0, "a background program runs")
     tap("Menu")
-    expect("New terminal")
+    expect("TERMINALS")
     shot("15b-terminal-drawer")
     no_termux("the terminal's drawer")
-    tap("New terminal")
+    key("BACK")
+    tap("New terminal")  # the + in the header
     time.sleep(2 * SLOW)
     expect("Terminal 2")
     type_text("clear; tenrex")
@@ -261,7 +283,8 @@ def terminal():
     shade()
     shot("16-notification")
     no_termux("the notification")
-    tap("Keep awake") if seen("Keep awake", 4) else None
+    unfold()
+    tap("Keep awake")
     note("eeping the phone awake", 5)
     sh("cmd statusbar collapse")
 
@@ -311,10 +334,7 @@ def outside():
     print("\n== quit")
     key("HOME")
     shade()
-    if seen("Quit", 4) is None and seen("Expand", 1):  # Android 11 folds a quiet notification up
-        tap("Expand")
-    if seen("Quit", 4) is None:
-        shot("21-no-quit-button")
+    unfold()
     tap("Quit")
     time.sleep(8)
     shot("21-quit")

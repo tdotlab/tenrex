@@ -138,6 +138,38 @@ final class Ui {
         return (s / 60) + "m " + (s % 60) + "s";
     }
 
+    private static final java.util.regex.Pattern SHELL = java.util.regex.Pattern.compile("^\\S*/(?:ba|da|z)?sh -l?c (?=\\S)");
+
+    /** A command as it was meant: Codex reports the shell it went through, with the whole quoted
+     *  after it ("/data/.../bash -lc 'ls -la'"), which on a phone is all there is room for. */
+    static String command(String s) {
+        if (s == null) return null;
+        java.util.regex.Matcher m = SHELL.matcher(s);
+        if (!m.find()) return s;
+        StringBuilder out = new StringBuilder();
+        char in = 0;
+        for (int i = m.end(); i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (in == '\'') {
+                if (c == '\'') in = 0; else out.append(c);
+            } else if (c == '\\' && i + 1 < s.length() && (in == 0 || "\\\"$`".indexOf(s.charAt(i + 1)) >= 0)) {
+                out.append(s.charAt(++i));
+            } else if (in == '"') {
+                if (c == '"') in = 0; else out.append(c);
+            } else if (c == '\'' || c == '"') {
+                in = c;
+            } else if (Character.isWhitespace(c)) {
+                return s; // more than the one word: not what we thought it was
+            } else {
+                out.append(c);
+            }
+        }
+        return in == 0 && out.length() > 0 ? out.toString() : s;
+    }
+
+    /** A thought's or a message's line as plain text, for places that draw no markdown. */
+    static String plain(String s) { return s.replaceAll("^\\s*[-*] ", "").replace("*", "").replace("`", "").trim(); }
+
     static String shortPath(String path) {
         if (path == null) return "";
         String home = CodexOverlay.home();

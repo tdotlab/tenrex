@@ -36,8 +36,8 @@ ANSWERS = [
              "- Programs and libraries, in `$PREFIX`\n- Codex itself, about a third of it\n\nNothing there is worth deleting.")],
     ]),
     ("tree", [
-        [think("**Installing tree**\n\nThis is Termux's userland, so `pkg` is the way."),
-         run("sleep 3; echo installed", sandbox_permissions="require_escalated", justification="Install the tree package?")],
+        [think("**Installing tree**\n\nThis is a phone, so `pkg` is the way."),
+         run("sleep 3; echo installed")],
         [say("`tree` is ready.")],
     ]),
 ]

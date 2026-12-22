@@ -520,6 +520,8 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             case "warning": {
                 // Server warnings (missing helpers, skill budget) repeat on every thread; show each once.
                 String msg = str(p, "message");
+                // The 32-bit build has none and uses its tools directly; nobody can do anything about it.
+                if (msg != null && msg.startsWith("Code Mode is unavailable")) break;
                 if (msg != null && !msg.isEmpty() && mWarned.add(msg)) {
                     ChatItem c = new ChatItem(ChatItem.NOTICE);
                     c.text.append(msg);
@@ -1074,7 +1076,7 @@ public abstract class CodexChatActivity extends androidx.appcompat.app.AppCompat
             if (!c.running()) continue;
             switch (c.kind) {
                 case ChatItem.REASONING: {
-                    String last = ChatItem.lastLines(c.text, 1).replace("**", "").trim();
+                    String last = Ui.plain(ChatItem.lastLines(c.text, 1));
                     return last.isEmpty() || last.length() > 60 ? "Thinking…" : last;
                 }
                 case ChatItem.COMMAND: return "Running " + (c.text.length() > 0 ? c.text.toString() : c.title);

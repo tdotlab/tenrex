@@ -119,6 +119,8 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     private Spanned markdown(ChatItem item) {
         String s = item.text.toString();
+        // A thought's title sits right over it, not a line apart.
+        if (item.kind == ChatItem.REASONING) s = s.replaceAll("(?m)^(\\*\\*[^*\\n]+\\*\\*)\\s*\\n+(?=\\S)", "$1  \n");
         Object[] cached = mRendered.get(item.key);
         if (cached != null && s.equals(cached[0])) return (Spanned) cached[1];
         Spanned sp = mMarkwon.toMarkdown(s);
@@ -439,9 +441,6 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     /** What a tap on the group would bring out or put away. */
     private int folded(Tally t) { return mThinking.always() ? t.visible - t.thoughts : t.visible; }
 
-    /** One line of a thought or a message, as plain text. */
-    private static String plain(String s) { return s.replace("**", "").replace("`", "").trim(); }
-
     private static String plural(int n, String one, String many) { return n + " " + (n == 1 ? one : many); }
 
     private static String summary(Tally t) {
@@ -466,12 +465,12 @@ final class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             }
             case ChatItem.REASONING: {
                 String s = c.text.toString().trim();
-                return s.isEmpty() ? "Thinking" : plain(ChatItem.lastLines(s, 1));
+                return s.isEmpty() ? "Thinking" : Ui.plain(ChatItem.lastLines(s, 1));
             }
             case ChatItem.ASSISTANT: {
                 String s = c.text.toString().trim();
                 int nl = s.indexOf('\n');
-                return plain(nl < 0 ? s : s.substring(0, nl));
+                return Ui.plain(nl < 0 ? s : s.substring(0, nl));
             }
             default: return c.title == null ? "" : c.title;
         }
